@@ -73,6 +73,23 @@ java -jar target/vector-search-1.0.0.jar --server.port=8893
 | `/chunk-eval.html` | 评估集：出题、标注、跑 Recall@K |
 | `/docs/retrieval-pipeline.html` | 检索流程可视化说明 |
 
+### 页面预览
+
+| 检索调试（单句 / 大纲模式） | 数据大板 |
+| --- | --- |
+| <img src="docs/chunk-search-preview.png" width="520"> | <img src="docs/chunk-dashboard-preview.png" width="520"> |
+| 三路召回各自出多少候选、每条命中了哪些词、整章展开与下载 | 片段量、字数分布、向量化覆盖、图片资产与 OCR 覆盖率 |
+
+| 入库调试 | 片段存储 |
+| --- | --- |
+| <img src="docs/chunk-debug-preview.png" width="300"> | <img src="docs/chunk-store-preview.png" width="300"> |
+| 上传 docx，逐步查看解析、切分、裁片环节 | 已入库片段的明细，支持重入库与查看原文 |
+
+| 片段浏览 | 评估集 |
+| --- | --- |
+| <img src="docs/chunk-browse-preview.png" width="520"> | <img src="docs/chunk-eval-preview.png" width="520"> |
+| 按文件浏览片段与图片，能直接对照原文 | 出题、标注 gold、跑 Recall@K 与 MRR |
+
 ## 接口
 
 **入库与存储**
@@ -130,6 +147,10 @@ src/main/resources
 sql/             完整建库脚本
 docs/            检索流程说明、切分规则
 ```
+
+## 检索链路
+
+<img src="docs/retrieval-pipeline.png" width="900">
 
 ## 检索设计要点
 
