@@ -1,0 +1,170 @@
+server:
+  port: 8892
+  shutdown: graceful
+
+spring:
+  application:
+    name: vector-search
+  # 本地真实配置（库账号、接口密钥）放在项目根的 config/application-local.yml，
+  # 该目录已被 .gitignore 排除，仓库里只留占位符。
+  # optional: 文件不存在也不报错；此时用下面的默认值（指向 localhost，连不上时按提示补本地配置）
+  config:
+    import: optional:file:./config/application-local.yml
+  main:
+    allow-bean-definition-overriding: true
+
+  # 切分预览要上传 docx，放宽上传限制
+  servlet:
+    multipart:
+      max-file-size: 1024MB
+      max-request-size: 1024MB
+
+  datasource:
+    type: com.alibaba.druid.pool.DruidDataSource
+    driver-class-name: com.microsoft.sqlserver.jdbc.SQLServerDriver
+    # encrypt=false：mssql-jdbc 9.x 起 encrypt 默认 true，内网自签证书会握手失败，这里显式关掉
+    # 真实地址与账号写在 config/application-local.yml，这里只留占位符
+    url: ${DB_URL:jdbc:sqlserver://localhost:1433;DatabaseName=biaoshu;encrypt=false;trustServerCertificate=true}
+    username: ${DB_USER:sa}
+    password: ${DB_PASSWORD:}
+
+    # ===== 达梦（切库时打开，并把 app.db.type 改成 dm） =====
+    # driver-class-name: dm.jdbc.driver.DmDriver
+    # url: jdbc:dm://localhost:5236/biaoshu
+    # username: SYSDBA
+    # password: 123456789
+
+    druid:
+      initial-size: 5
+      min-idle: 5
+      max-active: 20
+      max-wait: 60000
+      validation-query: SELECT 1
+      test-while-idle: true
+      test-on-borrow: false
+      test-on-return: false
+      time-between-eviction-runs-millis: 60000
+      min-evictable-idle-time-millis: 300000
+      # 连接泄漏检测：超过 10 分钟未归还的连接强制回收
+      remove-abandoned: true
+      remove-abandoned-timeout-millis: 600000
+
+# ===== 应用级配置 =====
+app:
+  db:
+    # 数据库类型：sql_server / dm / mysql / postgresql / oracle
+    # 分页插件按这个值选方言；切库时改这里一处，不用动代码
+    type: sql_server
+
+# ===== MyBatis-Plus =====
+mybatis-plus:
+  # Mapper XML 位置，按模块放到 resources/mapper 下
+  mapper-locations: classpath*:/mapper/**/*.xml
+  # 实体别名包，XML 里可直接写类名
+  type-aliases-package: com.vectorsearch.domain.entity
+  configuration:
+    # 下划线转驼峰：file_id -> fileId
+    map-underscore-to-camel-case: true
+    # SQL 日志走 slf4j，不要用 StdOutImpl，否则会绕过日志框架
+    log-impl: org.apache.ibatis.logging.slf4j.Slf4jImpl
+    # 查询结果为 null 的字段也返回，前端不用到处判空
+    call-setters-on-nulls: true
+  global-config:
+    banner: false
+    db-config:
+      # 主键策略：数据库自增（对应 IDENTITY(1,1)）
+      id-type: auto
+      # 逻辑删除字段：查询自动追加 deleted = 0
+      logic-delete-field: deleted
+      logic-delete-value: 1
+      logic-not-delete-value: 0
+
+# ===== Embedding（OpenAI 兼容接口） =====
+embedding:
+  # 默认关：调用按量收费，日常调试只用关键词/标题检索就够。
+  # 临时想开不用改文件：java -jar ... --embedding.enabled=true
+  enabled: false
+  # TODO 官方：https://api.openai.com/v1；中转站填它给你的 /v1 地址
+  base-url: https://maas.qianwenaiapi.com/compatible-mode/v1
+  # TODO 填你的 key；真实值放 config/application-local.yml
+  api-key: ${EMBEDDING_API_KEY:}
+  # 模型；text-embedding-3 系列支持 dimensions 裁剪维度
+  model: qwen3.7-text-embedding
+  # 维度必须和数据库列长度匹配：维度×4 ≤ VARBINARY 长度
+  # 1536 维 = 6144 字节（需执行 03）；1024 维 = 4096 字节（现有列刚好）
+  dimensions: 1024
+  # 是否传 dimensions 参数：text-embedding-3 / qwen3 系列可以传；
+  # bge-m3 传了会 400，必须改成 false
+  send-dimensions: false
+  batch-size: 20
+  connect-timeout: 10000
+  read-timeout: 60000
+  max-retries: 2
+
+# ===== 图片文字识别 =====
+ocr:
+  # 关掉后入库照常，只是图片没有 ocr_text，搜不到图里的字
+  enabled: true
+  url: https://api.aitext.cn/dxocr3/api
+  # 接口鉴权头 x-secret；真实值放 config/application-local.yml
+  secret: ${OCR_SECRET:}
+  connect-timeout: 60000
+  read-timeout: 60000
+  # 失败重试次数（不含首次）
+  max-retries: 1
+  # 单张图识别结果截断长度
+  max-text-length: 2000
+
+# ===== 图片语义描述（多模态）=====
+# 与 OCR 分工：OCR 管"把字读出来"，多模态管"看懂这是什么图"。
+# 公章、照片、流程图 OCR 拿不到东西，只有多模态能给描述。
+multimodal:
+  # 关掉后入库照常，只是图片没有 caption / image_kind
+  enabled: true
+  # OpenAI 兼容的 chat/completions
+  url: https://api.aitext.cn/vllmgw/v1/chat/completions
+  # 鉴权头 Authorization: Bearer <secret>；真实值放 config/application-local.yml
+  secret: ${MULTIMODAL_SECRET:}
+  # 网关侧传 general 由它自己路由
+  model: general
+  connect-timeout: 30000
+  read-timeout: 60000
+  # 失败重试次数（不含首次）
+  max-retries: 1
+  # 单个文件最多描述几张图，超过的只跑 OCR；0 表示不限制
+  max-images-per-file: 10
+  # 单条描述截断长度，对应字段 nvarchar(500)
+  max-text-length: 500
+  # 传给模型前把长边缩到这个像素，防大图 base64 撑爆请求体
+  max-image-side: 1600
+  # 宽或高小于该像素、或面积小于 8000 的图视为装饰图，跳过
+  min-image-side: 64
+  min-image-area: 8000
+  # OCR 有效字数达到该值，就认为字已读全，只问用途不复述文字
+  text-enough-chars: 15
+
+# ===== 文档切分 =====
+split:
+  # 小于该字数的片段并入前一个片段
+  min-chars: 150
+  # 大于该字数二次切分
+  max-chars: 1200
+  # 二次切分的重叠字数
+  overlap-chars: 120
+  # 标题路径是否以文件名开头
+  include-file-name: true
+  # 认作标题的最大字数
+  max-heading-length: 60
+
+# ===== 素材文件存储 =====
+# 原文档、裁出来的片段 docx、片段里的图都放这里；库里只存相对路径。
+storage:
+  # 绝对路径最稳妥；填相对路径时相对进程工作目录
+  root: D:/data/gitlab/backend/向量检索/data
+  # 片段文件设成只读，防止手改导致文件和库里文字对不上
+  read-only-slice: true
+
+logging:
+  level:
+    root: info
+    com.vectorsearch: debug

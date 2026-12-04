@@ -1,0 +1,36 @@
+HELP.md
+target/
+!.mvn/wrapper/maven-wrapper.jar
+!**/src/main/**/target/
+!**/src/test/**/target/
+
+### IntelliJ IDEA ###
+.idea
+*.iws
+*.iml
+*.ipr
+
+### Eclipse ###
+.classpath
+.project
+.settings/
+bin/
+
+### VS Code ###
+.vscode/
+
+### 日志与本地文件 ###
+logs/
+*.log
+/data/
+
+### 本地真实配置（数据库账号、接口密钥）###
+/config/
+
+### 系统与临时文件 ###
+Thumbs.db
+Desktop.ini
+.DS_Store
+docs/tmp-*.png
+*.tmp
+*.bak

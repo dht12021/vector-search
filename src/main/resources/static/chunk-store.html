@@ -1,0 +1,294 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>落库存储 · 向量检索调试台</title>
+<link rel="stylesheet" href="/app.css">
+</head>
+<body>
+<nav class="topbar">
+  <div class="topbar-in">
+    <div class="brand">向量检索 <span>· 调试台</span></div>
+    <div class="tabs">
+      <a class="tab" href="/chunk-debug.html">1 · 切分调试</a>
+      <a class="tab on" href="/chunk-store.html">2 · 落库存储</a>
+      <a class="tab" href="/chunk-browse.html">3 · 内容浏览</a>
+      <a class="tab" href="/chunk-search.html">4 · 检索调试</a>
+      <a class="tab" href="/chunk-dashboard.html">5 · 数据大板</a>
+      <a class="tab" href="/chunk-eval.html">6 · 评估对比</a>
+    </div>
+  </div>
+</nav>
+
+<div class="wrap">
+  <div class="head">
+    <div>
+      <h1 class="page-title">落库存储</h1>
+      <div class="page-sub">切分结果写入 material_chunk；同一 fileId 重传会自动升版本并软删旧版</div>
+    </div>
+    <div class="ghost" style="cursor:default">接口 POST /api/chunk/ingest</div>
+  </div>
+
+  <div class="grid grid-2">
+    <!-- 左：上传 + 参数 + 入库 -->
+    <div class="card">
+      <div class="card-body">
+        <input type="file" id="fileInput" accept=".docx" style="display:none">
+        <div class="drop" id="drop">
+          <div class="icon">🗄️</div>
+          <div class="t">点击选择，或把 docx 拖到这里</div>
+          <div class="d">选择后会先算一遍切分预览，确认再入库</div>
+        </div>
+        <div class="filebar" id="filebar">
+          <span class="name" id="fname"></span>
+          <span class="size" id="fsize"></span>
+          <button class="ghost" id="repreview">重新预览</button>
+        </div>
+      </div>
+
+      <div class="params">
+        <div class="row">
+          <div class="field"><label>最小片段字数</label><input type="number" id="minChars" value="80" min="1"></div>
+          <div class="field"><label>最大片段字数</label><input type="number" id="maxChars" value="1200" min="100"></div>
+          <div class="field"><label>重叠字数</label><input type="number" id="overlapChars" value="120" min="0"></div>
+          <div class="field"><label>文件ID（可空）</label><input type="number" id="fileId" class="wide" placeholder="留空自动生成"></div>
+        </div>
+        <div class="row" style="margin-top:14px">
+          <button class="btn" id="ingest" disabled>确认入库</button>
+          <button class="btn soft" id="previewBtn" disabled>先看切分结果</button>
+        </div>
+        <div class="hint">文件ID 留空时用毫秒时间戳生成；想覆盖某个已有文件就填它的 fileId，版本号自动 +1</div>
+      </div>
+
+      <div class="card-body" id="resultBox" style="display:none; border-top:1px solid var(--line)">
+        <div class="result" id="resultInner"></div>
+      </div>
+    </div>
+
+    <!-- 右：预览统计 + 最近入库 -->
+    <div class="card">
+      <div class="card-head"><h2>切分预览</h2><span class="count" id="pvCount">未上传</span></div>
+      <div class="card-body">
+        <div class="stats" id="pvStats">
+          <div class="stat"><div class="k">片段数</div><div class="v" id="pTotal">—</div></div>
+          <div class="stat"><div class="k">总字数</div><div class="v" id="pChars">—</div></div>
+          <div class="stat"><div class="k">平均字数</div><div class="v" id="pAvg">—</div></div>
+          <div class="stat"><div class="k">标题覆盖率</div><div class="v" id="pCov">—</div></div>
+          <div class="stat"><div class="k">表格片段</div><div class="v" id="pTable">—</div></div>
+          <div class="stat"><div class="k">最长片段</div><div class="v" id="pMax">—</div></div>
+        </div>
+        <div class="hint">这里只统计预览结果，真正的写入发生在点"确认入库"之后</div>
+      </div>
+      <div class="card-head" style="border-top:1px solid var(--line)"><h2>最近入库</h2><span class="count" id="fileCount"></span></div>
+      <div class="filelist" id="fileList"><div class="empty">加载中…</div></div>
+    </div>
+  </div>
+
+  <!-- 预览片段明细：点了"先看切分结果"或选完文件后渲染到这里 -->
+  <div class="card" id="pvPanel" style="margin-top:18px">
+    <div class="card-head">
+      <h2>预览片段明细</h2>
+      <span class="count" id="pvListCount">未上传</span>
+      <div class="right">
+        <div class="search">
+          <span class="i">🔍</span>
+          <input id="pvKw" type="text" placeholder="按标题路径或内容筛选">
+        </div>
+      </div>
+    </div>
+    <div class="chunks" id="pvChunks" style="max-height:520px">
+      <div class="empty">选择文件后会在这里列出将要入库的每个片段</div>
+    </div>
+  </div>
+</div>
+
+<div class="toast" id="toast"></div>
+
+<script>
+const $ = (id) => document.getElementById(id);
+const esc = (s) => (s == null ? '' : String(s).replace(/[&<>"]/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c])));
+const state = { file: null, preview: null };
+let toastTimer;
+function toast(msg){
+  const t = $('toast'); t.textContent = msg; t.classList.add('on');
+  clearTimeout(toastTimer); toastTimer = setTimeout(() => t.classList.remove('on'), 2400);
+}
+
+/* 上传 */
+const drop = $('drop'), fileInput = $('fileInput');
+drop.addEventListener('click', () => fileInput.click());
+fileInput.addEventListener('change', () => { if (fileInput.files.length) setFile(fileInput.files[0]); });
+drop.addEventListener('dragover', e => { e.preventDefault(); drop.classList.add('hot'); });
+drop.addEventListener('dragleave', () => drop.classList.remove('hot'));
+drop.addEventListener('drop', e => {
+  e.preventDefault(); drop.classList.remove('hot');
+  if (e.dataTransfer.files.length) setFile(e.dataTransfer.files[0]);
+});
+
+function setFile(file){
+  if (!file.name.toLowerCase().endsWith('.docx')) { toast('只支持 .docx 文件'); return; }
+  state.file = file;
+  $('filebar').classList.add('on');
+  $('fname').textContent = file.name;
+  $('fsize').textContent = (file.size / 1024).toFixed(1) + ' KB';
+  $('ingest').disabled = false;
+  $('previewBtn').disabled = false;
+  $('resultBox').style.display = 'none';
+  preview();
+}
+
+function formData(){
+  const fd = new FormData();
+  fd.append('file', state.file);
+  fd.append('minChars', $('minChars').value);
+  fd.append('maxChars', $('maxChars').value);
+  fd.append('overlapChars', $('overlapChars').value);
+  return fd;
+}
+
+/* 预览 */
+async function preview(){
+  if (!state.file) return;
+  $('pvCount').textContent = '解析中…';
+  $('pvChunks').innerHTML = '<div class="empty">正在解析与切分…</div>';
+  try {
+    const res = await fetch('/api/chunk/preview', { method: 'POST', body: formData() });
+    const json = await res.json();
+    if (json.code !== 0) {
+      $('pvCount').textContent = '失败';
+      $('pvChunks').innerHTML = '<div class="empty">' + esc(json.msg) + '</div>';
+      toast(json.msg); return;
+    }
+    state.preview = json.data;
+    const d = json.data;
+    $('pvCount').textContent = '共 ' + d.totalChunks + ' 个片段';
+    $('pTotal').textContent = d.totalChunks;
+    $('pChars').textContent = d.totalChars;
+    $('pAvg').textContent = d.avgChars;
+    $('pCov').textContent = d.headingCoveragePercent + '%';
+    $('pTable').textContent = d.tableChunks;
+    $('pMax').textContent = d.maxChars;
+    renderPreviewChunks();
+  } catch (e) {
+    $('pvCount').textContent = '请求失败';
+    $('pvChunks').innerHTML = '<div class="empty">请求失败：' + esc(e.message) + '</div>';
+    toast('预览失败：' + e.message);
+  }
+}
+
+/* 预览片段列表 */
+function renderPreviewChunks(){
+  const d = state.preview;
+  if (!d) { $('pvChunks').innerHTML = '<div class="empty">还没有预览数据</div>'; return; }
+  const kw = ($('pvKw').value || '').trim().toLowerCase();
+  let list = d.chunks || [];
+  if (kw) {
+    list = list.filter(c => (c.headingPath || '').toLowerCase().includes(kw)
+                         || (c.content || '').toLowerCase().includes(kw));
+  }
+  $('pvListCount').textContent = kw ? '命中 ' + list.length + ' / ' + d.chunks.length : '共 ' + (d.chunks ? d.chunks.length : 0) + ' 个';
+  if (!list.length) { $('pvChunks').innerHTML = '<div class="empty">没有符合条件的片段</div>'; return; }
+
+  $('pvChunks').innerHTML = list.map(c => {
+    const crumbs = (c.headingPath || '').split(' > ').filter(Boolean)
+      .map((p, i, arr) => i === arr.length - 1 ? `<b>${esc(p)}</b>` : esc(p)).join(' › ');
+    return `<div class="chunk">
+      <div class="chead">
+        <div class="no">${c.chunkNo}</div>
+        <span class="tag ${c.chunkType === 'TABLE' ? 'table' : 'text'}">${c.chunkType}</span>
+        <div class="path" title="${esc(c.headingPath)}">${crumbs || '<i>无标题</i>'}</div>
+        <div class="len">${c.charCount} 字</div>
+        <div class="caret">▶</div>
+      </div>
+      <div class="cbody"><pre>${esc(c.content)}</pre></div>
+    </div>`;
+  }).join('');
+
+  $('pvChunks').querySelectorAll('.chead').forEach(h => {
+    h.addEventListener('click', () => h.parentElement.classList.toggle('open'));
+  });
+}
+
+$('pvKw').addEventListener('input', renderPreviewChunks);
+
+/* "先看切分结果"：重新预览，并滚到明细区，让点击有明确反馈 */
+$('previewBtn').addEventListener('click', async () => {
+  if (!state.file) { toast('请先选择文件'); return; }
+  await preview();
+  $('pvPanel').scrollIntoView({ behavior: 'smooth', block: 'start' });
+  if (state.preview) { toast('切分完成，共 ' + state.preview.totalChunks + ' 个片段'); }
+});
+
+$('repreview').addEventListener('click', async () => {
+  await preview();
+  $('pvPanel').scrollIntoView({ behavior: 'smooth', block: 'start' });
+});
+
+/* 入库 */
+$('ingest').addEventListener('click', async () => {
+  if (!state.file) { toast('请先选择文件'); return; }
+  const btn = $('ingest');
+  btn.disabled = true; btn.textContent = '入库中…';
+  try {
+    const fd = formData();
+    const fid = $('fileId').value.trim();
+    if (fid) fd.append('fileId', fid);
+
+    const res = await fetch('/api/chunk/ingest', { method: 'POST', body: fd });
+    const json = await res.json();
+    if (json.code !== 0) { toast(json.msg); return; }
+    renderResult(json.data);
+    toast('入库成功，写入 ' + json.data.insertedRows + ' 行');
+    loadFiles();
+  } catch (e) {
+    toast('入库失败：' + e.message);
+  } finally {
+    btn.disabled = false; btn.textContent = '确认入库';
+  }
+});
+
+function renderResult(r){
+  const embText = r.embeddingStatus === 1 ? '成功（' + r.dimension + ' 维）'
+                : r.embeddingStatus === 2 ? '失败，片段待补偿' : '未启用（index_status=0）';
+  const embClass = r.embeddingStatus === 1 ? 'ok' : r.embeddingStatus === 2 ? 'err' : 'warn';
+  $('resultBox').style.display = 'block';
+  $('resultInner').innerHTML = `
+    <div class="kv"><span class="k">文件名</span><span class="v">${esc(r.fileName)}</span></div>
+    <div class="kv"><span class="k">fileId</span><span class="v">${r.fileId}</span></div>
+    <div class="kv"><span class="k">版本号</span><span class="v">v${r.version}</span></div>
+    <div class="kv"><span class="k">写入行数</span><span class="v">${r.insertedRows} / ${r.totalChunks}</span></div>
+    <div class="kv"><span class="k">总字数</span><span class="v">${r.totalChars}</span></div>
+    <div class="kv"><span class="k">向量化</span><span class="tag ${embClass}" style="font-size:11.5px">${embText}</span></div>
+    <div class="kv"><span class="k">耗时</span><span class="v">${r.costMs} ms</span></div>
+    <div style="display:flex; gap:8px; margin-top:4px">
+      <a class="btn" style="text-decoration:none; text-align:center; flex:1"
+         href="/chunk-browse.html?fileId=${r.fileId}">去内容浏览查看</a>
+      <button class="btn soft" onclick="document.getElementById('fileId').value='${r.fileId}'">记住这个 fileId</button>
+    </div>`;
+}
+
+/* 最近入库文件 */
+async function loadFiles(){
+  try {
+    const res = await fetch('/api/chunk/files');
+    const json = await res.json();
+    const list = (json.data || []);
+    $('fileCount').textContent = list.length ? list.length + ' 个文件' : '';
+    if (!list.length) { $('fileList').innerHTML = '<div class="empty">还没有入库记录</div>'; return; }
+    $('fileList').innerHTML = list.map(f => `
+      <div class="fileitem" onclick="location.href='/chunk-browse.html?fileId=${f.fileId}'">
+        <div style="min-width:0">
+          <div class="nm">${esc(f.fileName)}</div>
+          <div class="sm">fileId ${f.fileId} · v${f.version} · ${f.totalChars} 字</div>
+        </div>
+        <div class="cnt">${f.chunkCount} 片</div>
+      </div>`).join('');
+  } catch (e) {
+    $('fileList').innerHTML = '<div class="empty">加载失败：' + esc(e.message) + '</div>';
+  }
+}
+loadFiles();
+</script>
+</body>
+</html>

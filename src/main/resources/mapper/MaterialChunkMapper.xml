@@ -1,0 +1,85 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE mapper PUBLIC "-//mybatis.org//DTD Mapper 3.0//EN"
+        "http://mybatis.org/dtd/mybatis-3-mapper.dtd">
+<mapper namespace="com.vectorsearch.mapper.MaterialChunkMapper">
+
+    <!--
+      批量插入。
+      1. 显式列出列名，不依赖表列顺序，后续加列不影响这里。
+      2. 不写 id，交给 IDENTITY 自增。
+      3. 不返回自增主键：SQL Server + JDBC 的多行 insert 拿不到逐行主键，
+         需要主键时插入完成后按 (file_id, version, chunk_no) 回查一次。
+    -->
+    <insert id="batchInsert">
+        INSERT INTO material_chunk
+        (
+            file_id, file_name, chunk_no, heading_path, heading_title,
+            heading_level, content, content_tokens, content_hash, char_count,
+            element_start, element_end, slice_path, slice_bytes, image_count, slice_exact,
+            embedding, embedding_dim, index_status, version, deleted
+        )
+        VALUES
+        <foreach collection="list" item="it" separator=",">
+            (
+                #{it.fileId}, #{it.fileName}, #{it.chunkNo}, #{it.headingPath}, #{it.headingTitle},
+                #{it.headingLevel}, #{it.content}, #{it.contentTokens}, #{it.contentHash}, #{it.charCount},
+                #{it.elementStart,jdbcType=INTEGER}, #{it.elementEnd,jdbcType=INTEGER},
+                #{it.slicePath,jdbcType=NVARCHAR}, #{it.sliceBytes,jdbcType=BIGINT},
+                #{it.imageCount,jdbcType=INTEGER}, #{it.sliceExact,jdbcType=TINYINT},
+                #{it.embedding,jdbcType=VARBINARY}, #{it.embeddingDim,jdbcType=SMALLINT},
+                #{it.indexStatus}, #{it.version}, #{it.deleted}
+            )
+        </foreach>
+    </insert>
+    <!--
+      标题路·第二层：标题路径（heading_path）里包含全部分词。
+      注意这里必须用 heading_path 而不是 heading_title：末级标题往往只有后半截
+      （"目标分解"），"质量"落在父级上，只看末级会漏掉。
+      排序仍按末级标题长度升序，越短的标题越可能是用户真正要找的那一节。
+    -->
+    <select id="selectIdsByHeadingTitleAll" resultType="java.lang.Long">
+        SELECT TOP (#{limit}) id
+        FROM material_chunk
+        WHERE deleted = 0
+        <foreach collection="tokens" item="t">
+            AND heading_path LIKE N'%' + #{t} + N'%'
+        </foreach>
+        ORDER BY LEN(heading_title) ASC
+    </select>
+
+    <!--
+      标题兜底召回：多个词之间是 OR，只要标题路径或末级标题包含任意一个词就命中。
+      排序分两级：
+        1) 命中词数倒序 —— 命中"水平/方向/施工/安装"四个词的片段，显然比只命中"施工"的更贴题；
+        2) 标题长度升序 —— 同分时短标题更精确（"安装工艺" 优于 "夜间施工安装工艺及注意事项"）。
+    -->
+    <select id="selectIdsByHeadingTokens" resultType="java.lang.Long">
+        SELECT TOP (#{limit}) id
+        FROM material_chunk
+        WHERE deleted = 0
+          AND (
+        <foreach collection="tokens" item="t" separator=" OR ">
+            heading_title LIKE N'%' + #{t} + N'%' OR heading_path LIKE N'%' + #{t} + N'%'
+        </foreach>
+          )
+        ORDER BY
+        <foreach collection="tokens" item="t" separator=" + ">
+            CASE WHEN heading_title LIKE N'%' + #{t} + N'%' OR heading_path LIKE N'%' + #{t} + N'%' THEN 1 ELSE 0 END
+        </foreach>
+        DESC, LEN(heading_title) ASC
+    </select>
+    <!--
+      补偿任务：批量写回向量。
+      每条 UPDATE 独立执行，分号（;）拼接成一次往返；批次大小和 embedding 接口上限一致（20）。
+      embedding 存 VARBINARY，写的是 float32 小端字节序列，1024 维 = 4096 字节，正好填满列长度。
+    -->
+    <update id="updateEmbeddings">
+        <foreach collection="list" item="it" separator=";">
+            UPDATE material_chunk
+               SET embedding      = #{it.embedding,jdbcType=VARBINARY},
+                   embedding_dim  = #{it.embeddingDim,jdbcType=SMALLINT},
+                   index_status   = #{it.indexStatus,jdbcType=TINYINT}
+             WHERE id = #{it.id}
+        </foreach>
+    </update>
+</mapper>

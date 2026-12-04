@@ -1,0 +1,25 @@
+# 全仓统一 LF 换行，避免 Windows 提交带 CRLF 让 diff 全是噪音
+* text=auto eol=lf
+
+*.java   text eol=lf
+*.xml    text eol=lf
+*.yml    text eol=lf
+*.yaml   text eol=lf
+*.md     text eol=lf
+*.sql    text eol=lf
+*.properties text eol=lf
+
+# 二进制文件不做换行转换
+*.png    binary
+*.jpg    binary
+*.jpeg   binary
+*.gif    binary
+*.docx   binary
+*.doc    binary
+*.pdf    binary
+*.jar    binary
+
+# bat/cmd 保持 CRLF，否则脚本跑不起来
+*.bat    text eol=crlf
+*.cmd    text eol=crlf
+*.ps1    text eol=crlf

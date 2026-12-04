@@ -1,0 +1,365 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>数据大板 · 向量检索调试台</title>
+<link rel="stylesheet" href="/app.css">
+</head>
+<body>
+<nav class="topbar">
+  <div class="topbar-in">
+    <div class="brand">向量检索 <span>· 调试台</span></div>
+    <div class="tabs">
+      <a class="tab" href="/chunk-debug.html">1 · 切分调试</a>
+      <a class="tab" href="/chunk-store.html">2 · 落库存储</a>
+      <a class="tab" href="/chunk-browse.html">3 · 内容浏览</a>
+      <a class="tab" href="/chunk-search.html">4 · 检索调试</a>
+      <a class="tab on" href="/chunk-dashboard.html">5 · 数据大板</a>
+      <a class="tab" href="/chunk-eval.html">6 · 评估对比</a>
+    </div>
+  </div>
+</nav>
+
+<div class="wrap">
+  <div class="head">
+    <div>
+      <h1 class="page-title">数据大板</h1>
+      <div class="page-sub">库内存量、向量化覆盖、片段字数分布与文件明细，一眼看全</div>
+    </div>
+    <div style="display:flex; gap:8px; align-items:center">
+      <span class="ghost" id="refreshAt" style="cursor:default">未加载</span>
+      <button class="btn soft" id="reloadBtn">刷新</button>
+    </div>
+  </div>
+
+  <div class="stats" style="grid-template-columns:repeat(7,minmax(0,1fr)); margin-bottom:18px">
+    <div class="stat"><div class="k">片段总数</div><div class="v" id="kChunk">—</div><div class="hint" style="margin:4px 0 0" id="kChunkD">&nbsp;</div></div>
+    <div class="stat"><div class="k">文件数</div><div class="v" id="kFile">—</div><div class="hint" style="margin:4px 0 0" id="kFileD">&nbsp;</div></div>
+    <div class="stat"><div class="k">总字数</div><div class="v" id="kChars">—</div><div class="hint" style="margin:4px 0 0" id="kCharsD">&nbsp;</div></div>
+    <div class="stat"><div class="k">章节数</div><div class="v" id="kHead">—</div><div class="hint" style="margin:4px 0 0" id="kHeadD">&nbsp;</div></div>
+    <div class="stat"><div class="k">平均片段</div><div class="v" id="kAvg">—</div><div class="hint" style="margin:4px 0 0" id="kAvgD">&nbsp;</div></div>
+    <div class="stat"><div class="k">向量覆盖率</div><div class="v" id="kDone">—</div><div class="hint" style="margin:4px 0 0" id="kDoneD">&nbsp;</div></div>
+    <div class="stat"><div class="k">图片总数</div><div class="v" id="kImage">—</div><div class="hint" style="margin:4px 0 0" id="kImageD">&nbsp;</div></div>
+  </div>
+
+  <div class="grid grid-2" style="margin-bottom:18px">
+    <div class="card">
+      <div class="card-head">
+        <h2>片段字数分布</h2>
+        <span class="count">按 char_count 分桶</span>
+      </div>
+      <div class="card-body">
+        <div class="bars" id="buckets"><div class="hint" style="margin:0">加载中…</div></div>
+      </div>
+    </div>
+
+    <div class="card">
+      <div class="card-head">
+        <h2>向量化通道</h2>
+        <span class="count" id="vecHint">qwen3.7-text-embedding · 1024 维</span>
+      </div>
+      <div class="card-body">
+        <div style="display:flex; gap:22px; align-items:center">
+          <div class="donut" id="donut">
+            <div class="mid"><b id="donutPct">—</b><span>已向量化</span></div>
+          </div>
+          <div class="legend">
+            <div><i style="background:#6366f1"></i>成功 <b id="lDone">—</b></div>
+            <div><i style="background:#fbbf24"></i>待处理 <b id="lPending">—</b></div>
+            <div><i style="background:#f87171"></i>失败 <b id="lFailed">—</b></div>
+            <div style="margin-top:4px"><i style="background:#cbd5e1"></i>向量占用 <b id="lBytes">—</b></div>
+          </div>
+        </div>
+
+        <div class="pbar" style="display:none" id="progWrap"><div class="f" id="progFill"></div></div>
+        <div class="hint" id="progText" style="margin-top:10px">片段全部带向量时显示 100%</div>
+
+        <div style="display:flex; gap:10px; align-items:flex-end; margin-top:14px; flex-wrap:wrap">
+          <div class="field">
+            <label>本次最多处理（条）</label>
+            <input type="number" id="limitInput" value="2000" min="1" max="2000">
+          </div>
+          <button class="btn" id="backfillBtn">补偿向量化</button>
+          <span class="hint" style="margin:0" id="backfillHint">只处理 index_status ≠ 1 的片段，可重复点</span>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <div class="card" style="margin-bottom:18px">
+    <div class="card-head">
+      <h2>图片资产</h2>
+      <span class="count" id="imgHint">按 material_image 聚合 · 图内文字已并入片段</span>
+    </div>
+    <div class="card-body">
+      <div class="grid grid-2">
+        <div>
+          <div style="display:flex; gap:22px; align-items:center">
+            <div class="donut" id="imgDonut">
+              <div class="mid"><b id="imgPct">—</b><span>OCR 覆盖</span></div>
+            </div>
+            <div class="legend">
+              <div><i style="background:#10b981"></i>OCR 读出 <b id="imgOcr">—</b></div>
+              <div><i style="background:#6366f1"></i>多模态描述 <b id="imgCap">—</b></div>
+              <div><i style="background:#cbd5e1"></i>两者皆空 <b id="imgEmpty">—</b></div>
+              <div style="margin-top:4px"><i style="background:#f59e0b"></i>图片占用 <b id="imgBytes">—</b></div>
+            </div>
+          </div>
+          <div class="hint" style="margin-top:12px" id="imgFoot">
+            印章图常读不出字，靠多模态补；装饰图两者皆空是正常
+          </div>
+        </div>
+
+        <div>
+          <div class="hint" style="margin:0 0 10px">按 image_kind 分类</div>
+          <div class="bars" id="imgKinds"><div class="hint" style="margin:0">加载中…</div></div>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <div class="card">
+    <div class="card-head">
+      <h2>文件明细</h2>
+      <span class="count" id="fileCount">—</span>
+      <div class="right"><span class="count" id="deletedHistory"></span></div>
+    </div>
+    <div class="tblwrap">
+      <table class="tbl">
+        <thead>
+          <tr>
+            <th>文件名</th>
+            <th class="num">片段</th>
+            <th class="num">字数</th>
+            <th class="num">平均</th>
+            <th class="num">最长</th>
+            <th class="num">图片</th>
+            <th>向量化覆盖</th>
+            <th class="num">版本</th>
+            <th>入库时间</th>
+          </tr>
+        </thead>
+        <tbody id="fileRows">
+          <tr><td colspan="9" class="hint" style="margin:0">加载中…</td></tr>
+        </tbody>
+      </table>
+    </div>
+  </div>
+
+  <div class="hint" style="padding:14px 0 26px">
+    数据来源：单表聚合查询（GET /api/chunk/dashboard），向量占用 = 片段数 × 维度 × 4 字节；失败片段由「补偿向量化」重试。
+  </div>
+</div>
+
+<div class="toast" id="toast"></div>
+
+<script>
+const $ = (id) => document.getElementById(id);
+const esc = (s) => (s == null ? '' : String(s).replace(/[&<>"]/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c])));
+let toastTimer;
+function toast(msg){
+  const t = $('toast'); t.textContent = msg; t.classList.add('on');
+  clearTimeout(toastTimer); toastTimer = setTimeout(() => t.classList.remove('on'), 2600);
+}
+function num(n){ return (n == null ? 0 : n).toLocaleString('zh-CN'); }
+function wan(n){
+  if (n >= 10000) return (n / 10000).toFixed(1) + '<small> 万</small>';
+  return num(n);
+}
+function bytes(b){
+  if (!b) return '0';
+  if (b >= 1024 * 1024) return (b / 1024 / 1024).toFixed(1) + ' MB';
+  if (b >= 1024) return (b / 1024).toFixed(1) + ' KB';
+  return b + ' B';
+}
+function hhmmss(ts){
+  const d = new Date(ts);
+  const p = (x) => String(x).padStart(2, '0');
+  return p(d.getHours()) + ':' + p(d.getMinutes()) + ':' + p(d.getSeconds());
+}
+
+/* ---------- 大板数据 ---------- */
+async function load(){
+  try {
+    const res = await fetch('/api/chunk/dashboard');
+    const json = await res.json();
+    if (json.code !== 0) { toast(json.msg || '加载失败'); return; }
+    render(json.data);
+    $('refreshAt').textContent = '刷新于 ' + hhmmss(json.data.generatedAt);
+  } catch (e) {
+    toast('请求失败：' + e.message);
+  }
+}
+
+function render(d){
+  const o = d.overview || {};
+  const v = d.vector || {};
+
+  $('kChunk').innerHTML = wan(o.chunkCount);
+  $('kChunkD').textContent = '逻辑删除 ' + num(d.deletedHistory) + ' 条历史版本';
+  $('kFile').textContent = num(o.fileCount);
+  $('kFileD').textContent = '平均每份 ' + (o.fileCount ? Math.round(o.chunkCount / o.fileCount) : 0) + ' 片';
+  $('kChars').innerHTML = wan(o.totalChars);
+  $('kCharsD').textContent = '约 ' + (o.totalChars ? (o.totalChars / 10000).toFixed(1) + ' 万字' : '0');
+  $('kHead').textContent = num(o.headingCount);
+  $('kHeadD').textContent = '按 heading_path 去重';
+  $('kAvg').textContent = Math.round(o.avgChars || 0);
+  $('kAvgD').textContent = '最短 ' + num(o.minChars) + ' / 最长 ' + num(o.maxChars);
+  $('kDone').innerHTML = (v.coverage || 0).toFixed(1) + '<small>%</small>';
+  $('kDoneD').textContent = num(v.done) + ' / ' + num(o.chunkCount) + ' 条';
+
+  // 环形图：已向量化角度 + 待处理角度，用两块颜色拼出来
+  const done = v.done || 0, pending = v.pending || 0, failed = v.failed || 0;
+  const total = Math.max(1, done + pending + failed);
+  const a1 = done / total * 360;
+  const a2 = (done + pending) / total * 360;
+  $('donut').style.background = 'conic-gradient(#6366f1 0deg, #6366f1 ' + a1 + 'deg, ' +
+      '#fbbf24 ' + a1 + 'deg, #fbbf24 ' + a2 + 'deg, #f87171 ' + a2 + 'deg, #f87171 360deg)';
+  $('donutPct').textContent = (v.coverage || 0).toFixed(1) + '%';
+  $('lDone').textContent = num(done) + ' 条';
+  $('lPending').textContent = num(pending) + ' 条';
+  $('lFailed').textContent = num(failed) + ' 条';
+  $('lBytes').textContent = bytes(v.embeddingBytes) + '（' + (v.bytesPerVector || 0) + ' B/条）';
+
+  // 图片资产
+  const im = d.images || {};
+  const imgTotal = im.total || 0;
+  const ocrPct = im.ocrCoverage || 0;
+  $('kImage').textContent = num(imgTotal);
+  $('kImageD').textContent = '覆盖 ' + num(im.chunkCovered) + ' 个片段 · ' + bytes(im.totalBytes);
+
+  // 环形只画 OCR 覆盖（绿=读出），灰色是没读出
+  const ocrDeg = Math.min(360, Math.max(0, ocrPct / 100 * 360));
+  $('imgDonut').style.background = 'conic-gradient(#10b981 0deg, #10b981 ' + ocrDeg + 'deg, ' +
+      '#e2e8f0 ' + ocrDeg + 'deg, #e2e8f0 360deg)';
+  $('imgPct').textContent = ocrPct.toFixed(1) + '%';
+  $('imgOcr').textContent = num(im.ocrDone) + ' / ' + num(imgTotal);
+  $('imgCap').textContent = num(im.captionDone) + '（' + (im.captionCoverage || 0).toFixed(1) + '%）';
+  $('imgEmpty').textContent = num(im.emptyCount) + ' 张';
+  $('imgBytes').textContent = bytes(im.totalBytes) + '（均 ' + bytes(im.avgBytes) + '/张）';
+  $('imgHint').textContent = imgTotal > 0
+    ? '共 ' + num(imgTotal) + ' 张图，图内文字已并入片段 content_tokens'
+    : '库里还没有图片';
+
+  const kinds = d.imageKinds || [];
+  if (kinds.length) {
+    const kmax = Math.max.apply(null, kinds.map(k => k.count).concat([1]));
+    $('imgKinds').innerHTML = kinds.map(k => {
+      const w = Math.max(2, Math.round(k.count / kmax * 100));
+      const pct = imgTotal ? (k.count / imgTotal * 100).toFixed(1) : '0.0';
+      return '<div class="bar"><div class="lab">' + esc(k.label || k.kind) + '</div>' +
+             '<div class="track"><div class="fill" style="width:' + w + '%"></div></div>' +
+             '<div class="num">' + num(k.count) + ' · ' + pct + '%</div></div>';
+    }).join('') + '<div class="hint">image_kind 由入库时判定，空值归为其他</div>';
+  } else {
+    $('imgKinds').innerHTML = '<div class="hint" style="margin:0">暂无图片</div>';
+  }
+
+  // 字数分布
+  const buckets = d.buckets || [];
+  const max = Math.max.apply(null, buckets.map(b => b.count).concat([1]));
+  $('buckets').innerHTML = buckets.map(b => {
+    const w = Math.max(2, Math.round(b.count / max * 100));
+    return '<div class="bar"><div class="lab">' + esc(b.label) + '</div>' +
+           '<div class="track"><div class="fill" style="width:' + w + '%"></div></div>' +
+           '<div class="num">' + num(b.count) + '</div></div>';
+  }).join('') + '<div class="hint">纵条长度按最大桶归一，右侧为片段数</div>';
+
+  // 文件明细
+  $('fileCount').textContent = '共 ' + (d.files || []).length + ' 个文件';
+  $('deletedHistory').textContent = '历史版本（已逻辑删除）' + num(d.deletedHistory) + ' 条';
+  const rows = (d.files || []).map(f => {
+    const pct = f.chunkCount ? (f.vectorCount / f.chunkCount * 100) : 0;
+    const cls = pct >= 99.9 ? '' : ' warn';
+    return '<tr>' +
+      '<td class="name" title="' + esc(f.fileName) + '">' + esc(f.fileName) + '</td>' +
+      '<td class="num">' + num(f.chunkCount) + '</td>' +
+      '<td class="num">' + num(f.totalChars) + '</td>' +
+      '<td class="num">' + Math.round(f.avgChars) + '</td>' +
+      '<td class="num">' + num(f.maxChars) + '</td>' +
+      '<td class="num">' + num(f.imageCount) + '</td>' +
+      '<td><div style="display:flex; align-items:center; gap:8px">' +
+        '<div class="mini" style="flex:1"><div class="f' + cls + '" style="width:' + pct.toFixed(1) + '%"></div></div>' +
+        '<span class="mono" style="width:56px; text-align:right">' + num(f.vectorCount) + '/' + num(f.chunkCount) + '</span></div></td>' +
+      '<td class="num"><span class="pill">v' + (f.version || 1) + '</span></td>' +
+      '<td class="num">' + (f.createTime ? String(f.createTime).replace('T', ' ').slice(0, 16) : '—') + '</td>' +
+      '</tr>';
+  }).join('');
+  $('fileRows').innerHTML = rows || '<tr><td colspan="9" class="hint" style="margin:0">库里还没有片段</td></tr>';
+}
+
+/* ---------- 补偿向量化 ---------- */
+let polling = null;
+let wasRunning = false;
+
+async function startBackfill(){
+  const limit = Number($('limitInput').value) || 2000;
+  $('backfillBtn').disabled = true;
+  try {
+    const res = await fetch('/api/chunk/revectorize/async?limit=' + limit, { method: 'POST' });
+    const json = await res.json();
+    if (json.code !== 0) { toast(json.msg || '启动失败'); $('backfillBtn').disabled = false; return; }
+    if (!json.data) {
+      toast('已有补偿任务在跑，等它跑完再点');
+    } else {
+      toast('已启动补偿，正在处理 ' + limit + ' 条以内的待处理片段');
+      $('progWrap').style.display = 'block';
+    }
+    await tick();
+    if (polling) clearInterval(polling);
+    polling = setInterval(tick, 2000);
+  } catch (e) {
+    toast('请求失败：' + e.message);
+    $('backfillBtn').disabled = false;
+  }
+}
+
+async function tick(){
+  try {
+    const res = await fetch('/api/chunk/revectorize/status');
+    const json = await res.json();
+    if (json.code === 0) showProgress(json.data);
+  } catch (e) { /* 静默 */ }
+}
+
+function showProgress(p){
+  const percent = p.totalPending > 0 ? Math.min(100, Math.round(p.scanned * 100 / p.totalPending)) : (p.running ? 0 : 100);
+  $('progWrap').style.display = 'block';
+  $('progFill').style.width = percent + '%';
+
+  if (p.running) {
+    wasRunning = true;
+    $('backfillBtn').disabled = true;
+    $('progText').innerHTML = '补偿中 ' + percent + '% · 已处理 ' + num(p.scanned) + ' / ' + num(p.totalPending) +
+      ' · 成功 ' + num(p.updated) + (p.failed ? ' · 失败 ' + num(p.failed) : '');
+    $('backfillHint').textContent = '任务在后台线程跑，关掉页面也不会中断';
+  } else {
+    $('backfillBtn').disabled = false;
+    if (p.scanned > 0) {
+      $('progText').innerHTML = '上次补偿：处理 ' + num(p.scanned) + ' 条，成功 ' + num(p.updated) +
+        (p.failed ? '，失败 ' + num(p.failed) : '') + '，耗时 ' + (p.costMs / 1000).toFixed(1) + ' 秒 · 剩余待处理 ' + num(p.remaining);
+      $('backfillHint').textContent = p.error ? ('最近错误：' + p.error) : '只处理 index_status ≠ 1 的片段，可重复点';
+    } else if (p.remaining === 0) {
+      $('progText').textContent = '全部片段已带向量，无需补偿。';
+      $('backfillHint').textContent = '只处理 index_status ≠ 1 的片段，可重复点';
+    } else {
+      $('progText').textContent = '还有 ' + num(p.remaining) + ' 条待处理，点右侧按钮开始补偿。';
+    }
+    if (wasRunning) {
+      wasRunning = false;
+      if (polling) { clearInterval(polling); polling = null; }
+      toast('补偿完成：成功 ' + p.updated + ' 条' + (p.failed ? '，失败 ' + p.failed + ' 条' : ''));
+      load();
+    }
+  }
+}
+
+$('reloadBtn').addEventListener('click', load);
+$('backfillBtn').addEventListener('click', startBackfill);
+
+load();
+tick();
+</script>
+</body>
+</html>

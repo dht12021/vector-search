@@ -1,0 +1,377 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>评估对比 · 向量检索调试台</title>
+<link rel="stylesheet" href="/app.css">
+</head>
+<body>
+<nav class="topbar">
+  <div class="topbar-in">
+    <div class="brand">向量检索 <span>· 调试台</span></div>
+    <div class="tabs">
+      <a class="tab" href="/chunk-debug.html">1 · 切分调试</a>
+      <a class="tab" href="/chunk-store.html">2 · 落库存储</a>
+      <a class="tab" href="/chunk-browse.html">3 · 内容浏览</a>
+      <a class="tab" href="/chunk-search.html">4 · 检索调试</a>
+      <a class="tab" href="/chunk-dashboard.html">5 · 数据大板</a>
+      <a class="tab on" href="/chunk-eval.html">6 · 评估对比</a>
+    </div>
+  </div>
+</nav>
+
+<div class="wrap">
+  <div class="head">
+    <div>
+      <h1 class="page-title">评估对比</h1>
+      <div class="page-sub">同一批题目跑四种组合，看融合是不是真的比单路强；badcase 直接列出命中名次</div>
+    </div>
+    <span class="ghost" style="cursor:default">接口 POST /api/eval/run</span>
+  </div>
+
+  <div class="card" style="margin-bottom:18px">
+    <div class="card-body">
+      <div class="params" style="padding:0; border:none">
+        <div class="row">
+          <div class="field" style="flex:1">
+            <label>评估集路径</label>
+            <input type="text" id="path" class="wide" style="width:100%" value="data/eval/gold.json">
+          </div>
+          <div class="field">
+            <label>命中判定 topK</label>
+            <input type="number" id="topK" value="5" min="1" max="50">
+          </div>
+          <button class="btn soft" id="draftBtn">生成草稿评估集</button>
+          <button class="btn" id="runBtn">运行评估</button>
+        </div>
+        <div class="row" style="margin-top:12px; flex-wrap:wrap">
+          <div class="field">
+            <label>W 标题</label>
+            <input type="number" id="wHeading" step="0.1" placeholder="1.2">
+          </div>
+          <div class="field">
+            <label>W 全文</label>
+            <input type="number" id="wFulltext" step="0.1" placeholder="1.0">
+          </div>
+          <div class="field">
+            <label>W 向量</label>
+            <input type="number" id="wVector" step="0.1" placeholder="1.0">
+          </div>
+          <div class="field">
+            <label>RRF_K</label>
+            <input type="number" id="rrfK" placeholder="60">
+          </div>
+          <div class="field" style="padding-bottom:8px">
+            <label style="display:flex; align-items:center; gap:7px; cursor:pointer; color:var(--ink)">
+              <input type="checkbox" id="onlyAll" style="width:auto; margin:0"> 只跑融合（快 4 倍）
+            </label>
+          </div>
+          <div class="field" style="padding-bottom:1px">
+            <label>&nbsp;</label>
+            <button class="btn soft" id="resetTune" style="padding:7px 12px">恢复默认</button>
+          </div>
+        </div>
+        <div class="hint">
+          <b>Recall@5</b> = 正确答案进前 5 的比例（主指标）· <b>MRR@10</b> = 正确片段名次倒数的均值 · <b>命中@1</b> = Top1 就是答案的比例。
+          草稿评估集用末级标题当问题，只能验证链路，真实效果要人工改写成口语问法。
+          权重留空即用默认值；填了才覆盖，方便一组组试。
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <div class="stats four" style="margin-bottom:18px" id="modeCards">
+    <div class="stat"><div class="k">三路融合</div><div class="v" id="mAll">—</div><div class="hint" style="margin:4px 0 0">等待运行</div></div>
+    <div class="stat"><div class="k">只标题</div><div class="v" id="mHeading">—</div><div class="hint" style="margin:4px 0 0">等待运行</div></div>
+    <div class="stat"><div class="k">只全文</div><div class="v" id="mFulltext">—</div><div class="hint" style="margin:4px 0 0">等待运行</div></div>
+    <div class="stat"><div class="k">只向量</div><div class="v" id="mVector">—</div><div class="hint" style="margin:4px 0 0">等待运行</div></div>
+  </div>
+
+  <div class="card" style="margin-bottom:18px">
+    <div class="card-head">
+      <h2>消融对比</h2>
+      <span class="count" id="evalMeta">未运行</span>
+      <div class="right"><span class="count" id="evalCost"></span></div>
+    </div>
+    <div class="tblwrap" style="max-height:none">
+      <table class="tbl">
+        <thead>
+          <tr><th>组合</th><th class="num">Recall@5</th><th class="num">MRR@10</th><th class="num">命中@1</th><th class="num">零命中</th><th class="num">平均耗时</th><th>结论</th></tr>
+        </thead>
+        <tbody id="modeRows">
+          <tr><td colspan="7" class="hint" style="margin:0">点「运行评估」开始</td></tr>
+        </tbody>
+      </table>
+    </div>
+  </div>
+
+  <div class="card" style="margin-bottom:18px">
+    <div class="card-head">
+      <h2>调参历史</h2>
+      <span class="count" id="histCount">—</span>
+      <div class="right"><button class="btn soft" id="clearHist" style="padding:6px 12px">清空</button></div>
+    </div>
+    <div class="tblwrap" style="max-height:none">
+      <table class="tbl">
+        <thead>
+          <tr><th>参数组合</th><th class="num">Recall@5</th><th class="num">MRR@10</th><th class="num">命中@1</th><th class="num">耗时</th><th>时间</th></tr>
+        </thead>
+        <tbody id="histRows">
+          <tr><td colspan="6" class="hint" style="margin:0">跑一次评估就会自动记一条，最多留 10 条</td></tr>
+        </tbody>
+      </table>
+    </div>
+  </div>
+
+  <div class="card" style="margin-bottom:18px">
+    <div class="card-head">
+      <h2>逐题明细（三路融合）</h2>
+      <div class="right">
+        <span class="pill ok" id="cHit">命中 0</span>
+        <span class="pill" id="cLow" style="background:#fff7e6;color:#b45309">排太后 0</span>
+        <span class="pill bad" id="cMiss">没召回 0</span>
+      </div>
+    </div>
+    <div class="tblwrap" style="max-height:none">
+      <table class="tbl">
+        <thead>
+          <tr><th>问题</th><th>类型</th><th class="num">正确答案名次</th><th>Top1 命中在哪</th><th class="num">耗时</th><th>判定</th></tr>
+        </thead>
+        <tbody id="detailRows">
+          <tr><td colspan="6" class="hint" style="margin:0">等待运行</td></tr>
+        </tbody>
+      </table>
+    </div>
+  </div>
+
+  <div class="card">
+    <div class="card-head">
+      <h2>评估集</h2>
+      <span class="count" id="goldCount">—</span>
+      <div class="right">
+        <button class="btn soft" id="loadGoldBtn">读取</button>
+        <button class="btn soft" id="saveGoldBtn">保存</button>
+      </div>
+    </div>
+    <div class="card-body">
+      <textarea id="goldText" spellcheck="false" style="width:100%; height:320px; font-family:Consolas,Menlo,monospace;
+        font-size:12px; line-height:1.5; padding:12px; border:1px solid var(--line); border-radius:10px; resize:vertical"></textarea>
+      <div class="hint">结构：<code>{"items":[{"query":"质量目标分解","goldIds":[123],"type":"heading"}]}</code> —— goldIds 里的任意一个进 TopK 就算命中。</div>
+    </div>
+  </div>
+
+  <div class="hint" style="padding:14px 0 26px">
+    调参建议：只动 <b>headingWeight</b> 与 <b>rrfK</b> 两个参数，每次改完重跑评估，Recall@5 掉了就回退；留 15 条题不要参与调参，只在最后验收用。
+  </div>
+</div>
+
+<div class="toast" id="toast"></div>
+
+<script>
+const $ = (id) => document.getElementById(id);
+const esc = (s) => (s == null ? '' : String(s).replace(/[&<>"]/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c])));
+let toastTimer;
+function toast(msg){
+  const t = $('toast'); t.textContent = msg; t.classList.add('on');
+  clearTimeout(toastTimer); toastTimer = setTimeout(() => t.classList.remove('on'), 2600);
+}
+const MODE_KEY = { all: ['mAll', '三路融合'], heading: ['mHeading', '只标题'], fulltext: ['mFulltext', '只全文'], vector: ['mVector', '只向量'] };
+
+/* 生成草稿评估集 */
+async function genDraft(){
+  $('draftBtn').disabled = true;
+  try {
+    const res = await fetch('/api/eval/draft?limit=40&path=' + encodeURIComponent($('path').value.trim()), { method: 'POST' });
+    const json = await res.json();
+    if (json.code !== 0) { toast(json.msg || '生成失败'); return; }
+    toast('已生成 ' + json.data.count + ' 条草稿题目，路径 ' + json.data.path);
+    loadGold();
+  } catch (e) { toast('请求失败：' + e.message); }
+  finally { $('draftBtn').disabled = false; }
+}
+
+/* 把页面上填了的调参项拼成查询串；留空的就不传，后端走默认 */
+function tuningQuery(){
+  const pairs = [];
+  const add = (k, id) => {
+    const v = $(id).value.trim();
+    if (v !== '') pairs.push(k + '=' + encodeURIComponent(v));
+  };
+  add('headingWeight', 'wHeading');
+  add('fulltextWeight', 'wFulltext');
+  add('vectorWeight', 'wVector');
+  add('rrfK', 'rrfK');
+  if ($('onlyAll').checked) pairs.push('onlyAll=true');
+  return pairs.length ? '&' + pairs.join('&') : '';
+}
+
+/* 运行评估 */
+async function runEval(){
+  $('runBtn').disabled = true;
+  $('evalMeta').textContent = $('onlyAll').checked ? '评估中（只跑融合）…' : '评估中，四组模式各跑一遍…';
+  try {
+    const url = '/api/eval/run?topK=' + ($('topK').value || 5)
+              + '&path=' + encodeURIComponent($('path').value.trim())
+              + tuningQuery();
+    const res = await fetch(url, { method: 'POST' });
+    const json = await res.json();
+    if (json.code !== 0) { toast(json.msg || '评估失败'); $('evalMeta').textContent = '失败'; return; }
+    render(json.data);
+    pushHistory(json.data);
+  } catch (e) { toast('请求失败：' + e.message); }
+  finally { $('runBtn').disabled = false; }
+}
+
+function render(d){
+  const modes = d.modes || [];
+  const best = Math.max.apply(null, modes.map(m => m.recall5).concat([0]));
+
+  // 只跑融合时把另外三张卡收起来，避免一排"等待运行"占着版面
+  const solo = modes.length === 1;
+  ['mHeading', 'mFulltext', 'mVector'].forEach(id => {
+    $(id).parentElement.style.display = solo ? 'none' : '';
+  });
+  $('modeCards').style.gridTemplateColumns = solo ? '1fr' : '';
+
+  modes.forEach(m => {
+    const [id] = MODE_KEY[m.mode] || [];
+    if (!id) return;
+    const el = $(id);
+    el.innerHTML = m.recall5.toFixed(1) + '<small>%</small>';
+    el.parentElement.querySelector('.hint').textContent =
+      'MRR ' + m.mrr10.toFixed(3) + ' · 命中@1 ' + m.hit1.toFixed(1) + '%';
+  });
+
+  $('evalMeta').textContent = (d.name || '评估集') + ' · ' + d.total + ' 条题'
+    + (d.modes.length === 1 ? '（只跑融合）' : '') + ' · ' + esc(d.tuning || '');
+  $('evalCost').textContent = '总耗时 ' + (d.costMs / 1000).toFixed(1) + ' 秒';
+
+  // 结论列：融合是否真的比最强单路强
+  const all = modes.find(m => m.mode === 'all');
+  const singles = modes.filter(m => m.mode !== 'all');
+  const bestSingle = Math.max.apply(null, singles.map(m => m.recall5).concat([0]));
+  $('modeRows').innerHTML = modes.map(m => {
+    let verdict = '—';
+    if (m.mode === 'all') {
+      verdict = all && all.recall5 >= bestSingle ? '<span class="pill ok">融合最优</span>'
+              : '<span class="pill bad">融合被单路拖低（最强单路 ' + bestSingle.toFixed(1) + '%）</span>';
+    } else if (m.recall5 === best) {
+      verdict = '<span class="pill">单路最优</span>';
+    }
+    return '<tr>' +
+      '<td><b>' + esc(m.label) + '</b></td>' +
+      '<td class="num">' + m.recall5.toFixed(1) + '%</td>' +
+      '<td class="num">' + m.mrr10.toFixed(3) + '</td>' +
+      '<td class="num">' + m.hit1.toFixed(1) + '%</td>' +
+      '<td class="num">' + m.missCount + '</td>' +
+      '<td class="num">' + m.avgCostMs + ' ms</td>' +
+      '<td>' + verdict + '</td></tr>';
+  }).join('');
+
+  // 明细
+  const details = d.details || [];
+  const cHit = details.filter(x => x.verdict === 'hit').length;
+  const cLow = details.filter(x => x.verdict === 'ranked_low').length;
+  const cMiss = details.filter(x => x.verdict === 'miss').length;
+  $('cHit').textContent = '命中 ' + cHit;
+  $('cLow').textContent = '排太后 ' + cLow;
+  $('cMiss').textContent = '没召回 ' + cMiss;
+
+  $('detailRows').innerHTML = details.map(x => {
+    const tag = x.verdict === 'hit' ? '<span class="pill ok">命中@1</span>'
+              : x.verdict === 'ranked_low' ? '<span class="pill" style="background:#fff7e6;color:#b45309">第 ' + x.hitRank + ' 名</span>'
+              : '<span class="pill bad">没进 Top5</span>';
+    return '<tr>' +
+      '<td class="name" title="' + esc(x.query) + '">' + esc(x.query) + '</td>' +
+      '<td><span class="pill">' + esc(x.type || '—') + '</span></td>' +
+      '<td class="num">' + (x.hitRank || '—') + '</td>' +
+      '<td class="name" title="' + esc(x.top1Heading) + '">' + esc(x.top1Heading || '—') + '</td>' +
+      '<td class="num">' + x.costMs + ' ms</td>' +
+      '<td>' + tag + '</td></tr>';
+  }).join('') || '<tr><td colspan="6" class="hint" style="margin:0">没有题目</td></tr>';
+}
+
+/* ---------- 调参历史：存浏览器，最多留 10 条 ---------- */
+const HIST_KEY = 'chunk-eval-history';
+function readHist(){ try { return JSON.parse(localStorage.getItem(HIST_KEY) || '[]'); } catch (e) { return []; } }
+function writeHist(list){ localStorage.setItem(HIST_KEY, JSON.stringify(list.slice(0, 10))); }
+
+function pushHistory(d){
+  const all = (d.modes || []).find(m => m.mode === 'all');
+  if (!all) return;
+  const list = readHist();
+  list.unshift({
+    tuning: d.tuning || '默认参数',
+    recall5: all.recall5, mrr10: all.mrr10, hit1: all.hit1,
+    costSec: Math.round((d.costMs || 0) / 1000),
+    time: new Date().toLocaleTimeString('zh-CN', { hour12: false })
+  });
+  writeHist(list);
+  renderHist();
+}
+
+function renderHist(){
+  const list = readHist();
+  $('histCount').textContent = list.length ? list.length + ' 条 · 最多留 10 条' : '还没有记录';
+  if (!list.length) {
+    $('histRows').innerHTML = '<tr><td colspan="6" class="hint" style="margin:0">跑一次评估就会自动记一条</td></tr>';
+    return;
+  }
+  const best = Math.max.apply(null, list.map(x => x.recall5));
+  $('histRows').innerHTML = list.map(x => {
+    const tag = x.recall5 === best ? ' <span class="pill ok">最佳</span>' : '';
+    return '<tr><td class="name">' + esc(x.tuning) + tag + '</td>'
+      + '<td class="num">' + x.recall5.toFixed(1) + '%</td>'
+      + '<td class="num">' + x.mrr10.toFixed(3) + '</td>'
+      + '<td class="num">' + x.hit1.toFixed(1) + '%</td>'
+      + '<td class="num">' + x.costSec + ' s</td>'
+      + '<td>' + esc(x.time) + '</td></tr>';
+  }).join('');
+}
+
+/* 评估集读写 */
+async function loadGold(){
+  try {
+    const res = await fetch('/api/eval/gold?path=' + encodeURIComponent($('path').value.trim()));
+    const json = await res.json();
+    if (json.code !== 0) { toast(json.msg || '读取失败'); return; }
+    $('goldText').value = JSON.stringify(json.data.set, null, 2);
+    $('goldCount').textContent = (json.data.set.items || []).length + ' 条题目';
+  } catch (e) { toast('请求失败：' + e.message); }
+}
+
+async function saveGold(){
+  try {
+    const res = await fetch('/api/eval/gold', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ path: $('path').value.trim(), content: $('goldText').value })
+    });
+    const json = await res.json();
+    if (json.code !== 0) { toast(json.msg || '保存失败'); return; }
+    toast('已保存 ' + json.data + ' 条题目');
+    $('goldCount').textContent = json.data + ' 条题目';
+  } catch (e) { toast('请求失败：' + e.message); }
+}
+
+$('draftBtn').addEventListener('click', genDraft);
+$('runBtn').addEventListener('click', runEval);
+$('loadGoldBtn').addEventListener('click', loadGold);
+$('saveGoldBtn').addEventListener('click', saveGold);
+$('clearHist').addEventListener('click', function(){
+  localStorage.removeItem(HIST_KEY);
+  renderHist();
+  toast('调参历史已清空');
+});
+$('resetTune').addEventListener('click', function(){
+  ['wHeading', 'wFulltext', 'wVector', 'rrfK'].forEach(function(id){ $(id).value = ''; });
+  $('onlyAll').checked = false;
+  toast('已恢复默认参数');
+});
+
+loadGold();
+renderHist();
+</script>
+</body>
+</html>

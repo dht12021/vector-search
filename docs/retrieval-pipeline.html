@@ -1,0 +1,257 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8">
+<title>检索链路</title>
+<style>
+  * { box-sizing: border-box; margin: 0; padding: 0; }
+  body {
+    font-family: -apple-system, "Segoe UI", "Microsoft YaHei", sans-serif;
+    background: #f6f7fb;
+    color: #1f2430;
+    padding: 40px 52px 44px;
+    width: 1600px;
+    overflow-x: hidden;
+  }
+  .head { margin-bottom: 26px; }
+  .head h1 { font-size: 25px; font-weight: 700; letter-spacing: -.4px; }
+  .head p { margin-top: 7px; font-size: 13px; color: #7c8496; }
+  .head p b { color: #4f46e5; font-weight: 600; }
+
+  .query-row { display: flex; align-items: center; gap: 14px; margin-bottom: 20px; }
+  .qbox {
+    flex: 1; background: #fff; border: 1.5px solid #c9cde8; border-radius: 10px;
+    padding: 13px 18px; font-size: 15px; color: #1f2430; position: relative;
+  }
+  .qbox small { position: absolute; right: 16px; top: 12px; font-size: 11px; color: #a2a9ba; letter-spacing: .3px; }
+  .pill {
+    background: #4f46e5; color: #fff; border-radius: 10px; padding: 14px 26px;
+    font-size: 14px; font-weight: 600; white-space: nowrap;
+  }
+
+  .col3 { display: grid; grid-template-columns: 1fr 1fr 1fr; gap: 18px; }
+  .lane {
+    background: #fff; border-radius: 14px; padding: 18px 18px 16px;
+    border: 1px solid #e3e6f3; box-shadow: 0 2px 10px rgba(31,36,48,.05);
+    display: flex; flex-direction: column;
+  }
+  .lane-head { display: flex; align-items: center; justify-content: space-between; margin-bottom: 4px; }
+  .lane-name { font-size: 15.5px; font-weight: 700; }
+  .wtag { font-size: 11px; padding: 3px 9px; border-radius: 20px; font-weight: 600; letter-spacing: .2px; }
+  .lane-desc { font-size: 11.5px; color: #8b92a5; margin-bottom: 14px; line-height: 1.55; }
+  .step {
+    border-left: 3px solid; padding: 9px 0 9px 12px; margin-bottom: 9px;
+    background: #fafbff; border-radius: 0 8px 8px 0;
+  }
+  .step .sn { font-size: 10.5px; font-weight: 700; letter-spacing: .6px; opacity: .75; }
+  .step .st { font-size: 12.5px; font-weight: 600; margin: 3px 0 3px; line-height: 1.4; }
+  .step .sd { font-size: 11px; color: #7c8496; line-height: 1.6; }
+  .step code {
+    font-family: "Cascadia Code", Consolas, monospace; font-size: 10.5px;
+    background: #eceef8; padding: 1px 5px; border-radius: 4px; color: #3d3f6b;
+  }
+  .out {
+    margin-top: auto; padding: 10px 12px; border-radius: 9px;
+    font-size: 12px; font-weight: 600; text-align: center; line-height: 1.5;
+  }
+
+  .arrow { text-align: center; font-size: 19px; color: #b9bed3; padding: 12px 0 10px; letter-spacing: 2px; }
+
+  .fuse {
+    background: linear-gradient(135deg, #4f46e5, #6366f1 55%, #7c3aed);
+    border-radius: 14px; padding: 20px 26px; color: #fff;
+    display: grid; grid-template-columns: 1.15fr 1fr; gap: 30px; align-items: center;
+    box-shadow: 0 6px 22px rgba(79,70,229,.28);
+  }
+  .fuse h2 { font-size: 16px; font-weight: 700; margin-bottom: 8px; }
+  .fuse .f-desc { font-size: 12px; line-height: 1.75; opacity: .92; }
+  .fuse .formula {
+    background: rgba(255,255,255,.15); border-radius: 9px; padding: 11px 14px;
+    font-family: "Cascadia Code", Consolas, monospace; font-size: 13px;
+    text-align: center; margin-bottom: 9px; letter-spacing: .3px;
+  }
+  .fuse .calc { font-size: 11.5px; line-height: 1.8; opacity: .9;
+    font-family: "Cascadia Code", Consolas, monospace; }
+
+  .bottom { display: grid; grid-template-columns: 1fr 1fr; gap: 18px; }
+  .bcard { background: #fff; border-radius: 14px; padding: 18px 20px; border: 1px solid #e3e6f3; }
+  .bcard h3 { font-size: 14px; font-weight: 700; margin-bottom: 9px; display: flex; align-items: center; gap: 8px; }
+  .bcard .badge { font-size: 10.5px; padding: 2px 8px; border-radius: 20px; font-weight: 600; }
+  .bcard ul { list-style: none; font-size: 12px; line-height: 2; color: #5d6478; }
+  .bcard ul li::before { content: "·"; color: #b9bed3; margin-right: 7px; }
+  .note {
+    margin-top: 20px; font-size: 11.5px; color: #8b92a5; line-height: 1.8;
+    background: #fff; border-radius: 10px; padding: 14px 18px; border: 1px dashed #d8dcf0;
+  }
+  .note b { color: #4f46e5; }
+
+  .modes { display: grid; grid-template-columns: 1fr 1fr; gap: 18px; margin-bottom: 22px; }
+  .mode { background: #fff; border-radius: 14px; padding: 16px 20px 15px; border: 1px solid #e3e6f3; }
+  .mode h3 { font-size: 14px; font-weight: 700; display: flex; align-items: center; gap: 8px; margin-bottom: 8px; }
+  .mode .tagx { font-size: 10.5px; padding: 2px 8px; border-radius: 20px; font-weight: 600; }
+  .mode p { font-size: 12px; line-height: 1.8; color: #5d6478; }
+  .mode .flow {
+    font-size: 11.5px; color: #4f46e5; margin-top: 9px; line-height: 1.6;
+    font-family: "Cascadia Code", Consolas, monospace; background: #f6f5ff;
+    border-radius: 8px; padding: 9px 12px;
+  }
+</style>
+</head>
+<body>
+
+<div class="head">
+  <h1>检索链路：三路召回 → RRF 融合 → 相关度旁路</h1>
+  <p>同一套召回，两种入口：一句话查询 / 标书生成的大纲检索 · 每路候选上限 200 · 单次 20~300ms</p>
+</div>
+
+<div class="modes">
+  <div class="mode">
+    <h3>模式 A · 单句查询<span class="tagx" style="background:#eef0fb;color:#4f46e5">mode=single</span></h3>
+    <p>用户输入一句话，三路各召回一次，RRF 合并后按「文件+标题路径」归并，同一节只占一个候选位。</p>
+    <div class="flow">query → 标题 / 全文 / 向量 → RRF → 按节归并 → topK</div>
+  </div>
+  <div class="mode">
+    <h3>模式 B · 大纲检索<span class="tagx" style="background:#fef3c7;color:#b45309">mode=outline</span></h3>
+    <p>标书生成给的是「大纲节点 + 一组关键词」。整串拼起来既不是真实标题，分词后又被“措施”“计划”这类高频词稀释，所以必须先拆开：每个关键词独立走三路、各自 RRF，再跨词融合。最后用三项先验加权——<strong>路径覆盖率 0.30</strong>（heading_path 按顺序覆盖大纲节点的比例，滑动对齐，容忍脏根节点与“供货方案/供货服务方案”这类措辞差）、<strong>跨词命中率 0.20</strong>、<strong>节厚度 0.10</strong>（600 字封顶，防大表霸榜）。每条结果带 keywordHitCount / pathOverlap，生成侧据此判断“位置对不对”，而不只是“像不像”。</p>
+    <div class="flow">keywords 拆分 → Σ(每个词的三路 RRF) → ×(1 + 0.3·路径 + 0.2·跨词 + 0.1·厚度) → 按节归并</div>
+  </div>
+</div>
+
+<div class="query-row">
+  <div class="qbox">夜间施工安全措施<small>POST /api/chunk/search</small></div>
+  <div class="pill">三路并行召回</div>
+</div>
+
+<div class="col3">
+
+  <div class="lane">
+    <div class="lane-head">
+      <span class="lane-name">① 标题路</span>
+      <span class="wtag" style="background:#ede9fe;color:#6d28d9">权重 1.2</span>
+    </div>
+    <div class="lane-desc">吃章节结构。标书目录就是章节树，用户报章节名时这一路最准。</div>
+
+    <div class="step" style="border-color:#8b5cf6">
+      <div class="sn">第 1 层</div>
+      <div class="st">整句子串匹配</div>
+      <div class="sd"><code>heading_title LIKE</code> 或 <code>heading_path LIKE</code>，原话连着出现才算中</div>
+    </div>
+    <div class="step" style="border-color:#a78bfa">
+      <div class="sn">第 2 层</div>
+      <div class="st">分词全命中（AND）</div>
+      <div class="sd">所有词必须都在<strong>末级标题</strong>里。用 AND 不用 OR：查"质量目标分解"时，只含"质量"的片段会稀释精确结果</div>
+    </div>
+    <div class="step" style="border-color:#c4b5fd">
+      <div class="sn">第 3 层</div>
+      <div class="st">分词 OR 兜底</div>
+      <div class="sd">前两层都没结果才退化，宁宽不空</div>
+    </div>
+
+    <div class="out" style="background:#f3f0ff;color:#6d28d9">≤ 200 条 id · 按命中词数 + 标题长度排序</div>
+  </div>
+
+  <div class="lane">
+    <div class="lane-head">
+      <span class="lane-name">② 全文路</span>
+      <span class="wtag" style="background:#e0f2fe;color:#0369a1">权重 1.0</span>
+    </div>
+    <div class="lane-desc">管"标题没写、正文里讲了"。靠覆盖率重排，不信 SQL 词频。</div>
+
+    <div class="step" style="border-color:#0ea5e9">
+      <div class="sn">第 1 步</div>
+      <div class="st">短语层先捞一遍</div>
+      <div class="sd"><code>CONTAINSTABLE</code> 查 <code>"整句原话"</code>（2~40 字）。命中说明正文真的连着写了这句</div>
+    </div>
+    <div class="step" style="border-color:#38bdf8">
+      <div class="sn">第 2 步</div>
+      <div class="st">二元组 OR 取 200 候选</div>
+      <div class="sd">8 个词 OR 连接，保证召回。用 AND 会因少一个字就整条零召回</div>
+    </div>
+    <div class="step" style="border-color:#7dd3fc">
+      <div class="sn">第 3 步</div>
+      <div class="st">Java 侧重排（应用侧，不信 SQL 词频）</div>
+      <div class="sd">短语命中 <code>+3</code> / 原文出现 <code>+2</code> / 命中词占比 <code>×2</code>。SQL 的 RANK 是纯词频，"要求"一词就能灌满 200 条</div>
+    </div>
+
+    <div class="out" style="background:#eff8ff;color:#0369a1">≤ 200 条 id · 按覆盖率得分倒序</div>
+  </div>
+
+  <div class="lane">
+    <div class="lane-head">
+      <span class="lane-name">③ 向量路</span>
+      <span class="wtag" style="background:#dcfce7;color:#15803d">权重 1.0</span>
+    </div>
+    <div class="lane-desc">兜同义不同词。用户说"怎么做"，库里写"施工要点"，靠它接住。</div>
+
+    <div class="step" style="border-color:#22c55e">
+      <div class="sn">第 1 步</div>
+      <div class="st">query 转向量</div>
+      <div class="sd"><code>embed(query)</code> → 1024 维，远端 qwen3.7-text-embedding</div>
+    </div>
+    <div class="step" style="border-color:#4ade80">
+      <div class="sn">第 2 步</div>
+      <div class="st">全量扫描算余弦</div>
+      <div class="sd">取 <code>index_status=1</code> 的 1267 条，逐条 <code>cosine</code>。维度对不上直接跳过（模型换过）</div>
+    </div>
+    <div class="step" style="border-color:#86efac">
+      <div class="sn">第 3 步</div>
+      <div class="st">余弦全部留存</div>
+      <div class="sd">不只存 Top N——相关度打分要用它给融合后的每一条配上余弦</div>
+    </div>
+
+    <div class="out" style="background:#f0fdf4;color:#15803d">≤ 200 条 id + 全库余弦表</div>
+  </div>
+
+</div>
+
+<div class="arrow">↓ ↓ ↓</div>
+
+<div class="fuse">
+  <div>
+    <h2>RRF 融合：只看名次，不看原始分</h2>
+    <div class="f-desc">
+      三路量纲完全不同：标题是布尔、全文是几十~几百的 RANK、向量是 0~1 的余弦。
+      直接相加会让 RANK 一家独大，归一化又没上界。RRF 只用"你在这一路排第几"，天然可比。
+    </div>
+  </div>
+  <div>
+    <div class="formula">贡献 = 权重 × 1 / (60 + 名次)</div>
+    <div class="calc">
+      三路全中：1.2×1/61 + 1.0×1/67 + 1.0×1/64 = <b>0.0502</b><br>
+      两路命中：1.2×1/64 + 1.0×1/69 = <b>0.0332</b><br>
+      <span style="opacity:.75">K=60 压住头部差异：第1名 1/61 vs 第2名 1/62 只差 1.6%</span>
+    </div>
+  </div>
+</div>
+
+<div class="arrow">↓</div>
+
+<div class="bottom">
+  <div class="bcard">
+    <h3>排序输出<span class="badge" style="background:#eef0fb;color:#4f46e5">决定先后</span></h3>
+    <ul>
+      <li>按 RRF 分降序，取 topK（默认 5，上限 50）</li>
+      <li>正文截断 800 字，附 <code>matchedBy</code> 命中来源</li>
+      <li>附 <code>ranks</code> 每路名次 → 页面显示「标题#1 全文#7 向量#4」</li>
+      <li>三路各有开关与权重，可单独关掉看某一路的真实贡献</li>
+    </ul>
+  </div>
+
+  <div class="bcard">
+    <h3>相关度旁路<span class="badge" style="background:#fef3c7;color:#b45309">只给人看</span></h3>
+    <ul>
+      <li>与 RRF 完全解耦，<strong>不参与排序</strong></li>
+      <li>余弦按<strong>绝对值</strong>查表：0.90→100 分，0.68→70 分，跨查询可比</li>
+      <li>标题/正文按词覆盖率给分；三路取最高 + 多路印证加成</li>
+      <li>封顶：纯语义 70 / 只有标题原句 95 / 只有正文原句 92</li>
+    </ul>
+  </div>
+</div>
+
+<div class="note">
+  <b>为什么两套分数不能合并：</b>RRF 分只在单次查询内部可比——0.0502 单独拿出来没人知道算好还是不好，且调 K 或权重就全变。
+  相关度走绝对值口径，答的是"这条有多像"。一个管排序，一个管解释。
+</div>
+
+</body>
+</html>

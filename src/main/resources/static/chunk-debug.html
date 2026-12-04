@@ -1,0 +1,250 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>切分调试 · 向量检索调试台</title>
+<link rel="stylesheet" href="/app.css">
+</head>
+<body>
+<nav class="topbar">
+  <div class="topbar-in">
+    <div class="brand">向量检索 <span>· 调试台</span></div>
+    <div class="tabs">
+      <a class="tab on" href="/chunk-debug.html">1 · 切分调试</a>
+      <a class="tab" href="/chunk-store.html">2 · 落库存储</a>
+      <a class="tab" href="/chunk-browse.html">3 · 内容浏览</a>
+      <a class="tab" href="/chunk-search.html">4 · 检索调试</a>
+      <a class="tab" href="/chunk-dashboard.html">5 · 数据大板</a>
+      <a class="tab" href="/chunk-eval.html">6 · 评估对比</a>
+    </div>
+  </div>
+</nav>
+
+<div class="wrap">
+  <div class="head">
+    <div>
+      <h1 class="page-title">切分调试</h1>
+      <div class="page-sub">只调参数、看结果，不写库。确认满意后去"落库存储"页入库</div>
+    </div>
+    <div class="ghost" style="cursor:default">接口 POST /api/chunk/preview</div>
+  </div>
+
+  <div class="grid grid-2">
+    <div class="card">
+      <div class="card-body">
+        <input type="file" id="fileInput" accept=".docx" style="display:none">
+        <div class="drop" id="drop">
+          <div class="icon">📄</div>
+          <div class="t">点击选择，或把 docx 拖到这里</div>
+          <div class="d">仅支持 .docx；老格式 .doc 请先另存为 docx</div>
+        </div>
+        <div class="filebar" id="filebar">
+          <span class="name" id="fname"></span>
+          <span class="size" id="fsize"></span>
+          <button class="ghost" id="rechunk">重新切分</button>
+        </div>
+      </div>
+      <div class="params">
+        <div class="row">
+          <div class="field"><label>最小片段字数</label><input type="number" id="minChars" value="80" min="1"></div>
+          <div class="field"><label>最大片段字数</label><input type="number" id="maxChars" value="1200" min="100"></div>
+          <div class="field"><label>重叠字数</label><input type="number" id="overlapChars" value="120" min="0"></div>
+          <button class="btn" id="apply" disabled>按此参数切分</button>
+        </div>
+        <div class="hint">调参只影响本次预览；确定后到第 2 页按同样的数值入库，或把数值写回 <code>application.yml</code> 的 split 节点</div>
+      </div>
+    </div>
+
+    <div class="card">
+      <div class="card-body">
+        <div class="stats">
+          <div class="stat"><div class="k">片段数</div><div class="v" id="sTotal">—</div></div>
+          <div class="stat"><div class="k">总字数</div><div class="v" id="sChars">—</div></div>
+          <div class="stat"><div class="k">平均字数</div><div class="v" id="sAvg">—</div></div>
+          <div class="stat"><div class="k">最短 / 最长</div><div class="v"><span id="sMinV">—</span><small> / </small><span id="sMaxV">—</span></div></div>
+          <div class="stat"><div class="k">标题覆盖率</div><div class="v" id="sCoverage">—</div></div>
+          <div class="stat"><div class="k">表格片段</div><div class="v" id="sTable">—</div></div>
+        </div>
+        <div class="bars" style="margin-top:16px">
+          <h3>字数分布</h3>
+          <div id="bars"><div class="empty" style="padding:10px 0">上传文件后展示</div></div>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <div class="card" style="margin-top:18px">
+    <div class="card-head">
+      <h2>片段明细</h2>
+      <span class="count" id="listCount"></span>
+      <div class="right">
+        <div class="search">
+          <span class="i">🔍</span>
+          <input id="kw" type="text" placeholder="按标题路径或内容筛选">
+        </div>
+        <button class="ghost" id="copy">复制 JSON</button>
+      </div>
+    </div>
+    <div class="toolbar">
+      <div class="chips" id="chips">
+        <div class="chip on" data-f="all">全部 <span class="badge" id="bAll">0</span></div>
+        <div class="chip" data-f="text">正文 <span class="badge" id="bText">0</span></div>
+        <div class="chip" data-f="table">表格 <span class="badge" id="bTable">0</span></div>
+        <div class="chip" data-f="warn">异常 <span class="badge" id="bWarn">0</span></div>
+      </div>
+    </div>
+    <div class="chunks" id="chunks">
+      <div class="empty">还没有数据，先上传一份 docx 试试</div>
+    </div>
+  </div>
+</div>
+
+<div class="toast" id="toast"></div>
+
+<script>
+const state = { file: null, data: null, filter: 'all', keyword: '' };
+const $ = (id) => document.getElementById(id);
+const esc = (s) => (s == null ? '' : String(s).replace(/[&<>"]/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c])));
+
+function toast(msg){
+  const t = $('toast'); t.textContent = msg; t.classList.add('on');
+  clearTimeout(t._timer); t._timer = setTimeout(() => t.classList.remove('on'), 2200);
+}
+
+/* 上传 */
+const drop = $('drop'), fileInput = $('fileInput');
+drop.addEventListener('click', () => fileInput.click());
+fileInput.addEventListener('change', () => { if (fileInput.files.length) setFile(fileInput.files[0]); });
+drop.addEventListener('dragover', e => { e.preventDefault(); drop.classList.add('hot'); });
+drop.addEventListener('dragleave', () => drop.classList.remove('hot'));
+drop.addEventListener('drop', e => {
+  e.preventDefault(); drop.classList.remove('hot');
+  if (e.dataTransfer.files.length) setFile(e.dataTransfer.files[0]);
+});
+
+function setFile(file){
+  if (!file.name.toLowerCase().endsWith('.docx')) { toast('只支持 .docx 文件'); return; }
+  state.file = file;
+  $('filebar').classList.add('on');
+  $('fname').textContent = file.name;
+  $('fsize').textContent = (file.size / 1024).toFixed(1) + ' KB';
+  $('apply').disabled = false;
+  upload();
+}
+
+/* 调接口 */
+async function upload(){
+  if (!state.file) { toast('请先选择文件'); return; }
+  const fd = new FormData();
+  fd.append('file', state.file);
+  fd.append('minChars', $('minChars').value);
+  fd.append('maxChars', $('maxChars').value);
+  fd.append('overlapChars', $('overlapChars').value);
+
+  $('chunks').innerHTML = '<div class="empty">正在解析与切分…</div>';
+  try {
+    const res = await fetch('/api/chunk/preview', { method: 'POST', body: fd });
+    const json = await res.json();
+    if (json.code !== 0) {
+      $('chunks').innerHTML = '<div class="empty">' + esc(json.msg) + '</div>';
+      toast(json.msg); return;
+    }
+    state.data = json.data;
+    render();
+    toast('切分完成，共 ' + json.data.totalChunks + ' 个片段');
+  } catch (e) {
+    $('chunks').innerHTML = '<div class="empty">请求失败：' + esc(e.message) + '</div>';
+  }
+}
+
+$('apply').addEventListener('click', upload);
+$('rechunk').addEventListener('click', upload);
+$('kw').addEventListener('input', e => { state.keyword = e.target.value.trim(); renderList(); });
+document.querySelectorAll('.chip').forEach(chip => {
+  chip.addEventListener('click', () => {
+    document.querySelectorAll('.chip').forEach(c => c.classList.remove('on'));
+    chip.classList.add('on'); state.filter = chip.dataset.f; renderList();
+  });
+});
+
+/* 渲染 */
+function render(){
+  const d = state.data; if (!d) return;
+  $('sTotal').textContent = d.totalChunks;
+  $('sChars').textContent = d.totalChars;
+  $('sAvg').textContent = d.avgChars;
+  $('sMinV').textContent = d.minChars;
+  $('sMaxV').textContent = d.maxChars;
+  $('sCoverage').textContent = d.headingCoveragePercent + '%';
+  $('sTable').textContent = d.tableChunks;
+  renderBars(d.distribution || {});
+  renderList();
+}
+
+function renderBars(dist){
+  const keys = ['<80','80-300','300-600','600-1200','>1200'];
+  const max = Math.max(1, ...keys.map(k => dist[k] || 0));
+  $('bars').innerHTML = keys.map(k => {
+    const v = dist[k] || 0;
+    return `<div class="bar"><div class="lab">${k}</div>
+      <div class="track"><div class="fill" style="width:${(v/max)*100}%"></div></div>
+      <div class="num">${v}</div></div>`;
+  }).join('');
+}
+
+function isWarn(c){
+  const min = Number($('minChars').value) || 80;
+  const max = Number($('maxChars').value) || 1200;
+  return c.charCount < min || c.charCount > max || !c.headingPath;
+}
+
+function renderList(){
+  const d = state.data; if (!d) return;
+  const all = d.chunks || [];
+  $('bAll').textContent = all.length;
+  $('bText').textContent = all.filter(c => c.chunkType === 'TEXT').length;
+  $('bTable').textContent = all.filter(c => c.chunkType === 'TABLE').length;
+  $('bWarn').textContent = all.filter(isWarn).length;
+  $('listCount').textContent = '共 ' + all.length + ' 个片段';
+
+  let list = all;
+  if (state.filter === 'text') list = list.filter(c => c.chunkType === 'TEXT');
+  if (state.filter === 'table') list = list.filter(c => c.chunkType === 'TABLE');
+  if (state.filter === 'warn') list = list.filter(isWarn);
+  if (state.keyword) {
+    const kw = state.keyword.toLowerCase();
+    list = list.filter(c => (c.headingPath || '').toLowerCase().includes(kw) || (c.content || '').toLowerCase().includes(kw));
+  }
+  if (!list.length) { $('chunks').innerHTML = '<div class="empty">没有符合条件的片段</div>'; return; }
+
+  $('chunks').innerHTML = list.map(c => {
+    const crumbs = (c.headingPath || '').split(' > ').filter(Boolean)
+      .map((p, i, arr) => i === arr.length - 1 ? `<b>${esc(p)}</b>` : esc(p)).join(' › ');
+    const warn = isWarn(c);
+    return `<div class="chunk${warn ? ' flag' : ''}">
+      <div class="chead">
+        <div class="no">${c.chunkNo}</div>
+        <span class="tag ${c.chunkType === 'TABLE' ? 'table' : 'text'}">${c.chunkType}</span>
+        ${warn ? '<span class="tag warn">待检查</span>' : ''}
+        <div class="path" title="${esc(c.headingPath)}">${crumbs || '<i>无标题</i>'}</div>
+        <div class="len">${c.charCount} 字</div>
+        <div class="caret">▶</div>
+      </div>
+      <div class="cbody"><pre>${esc(c.content)}</pre></div>
+    </div>`;
+  }).join('');
+
+  $('chunks').querySelectorAll('.chead').forEach(h => {
+    h.addEventListener('click', () => h.parentElement.classList.toggle('open'));
+  });
+}
+
+$('copy').addEventListener('click', async () => {
+  if (!state.data) { toast('还没有数据'); return; }
+  try { await navigator.clipboard.writeText(JSON.stringify(state.data, null, 2)); toast('已复制到剪贴板'); }
+  catch (e) { toast('复制失败，请手动选择'); }
+});
+</script>
+</body>
+</html>

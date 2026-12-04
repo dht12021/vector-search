@@ -1,0 +1,47 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE mapper PUBLIC "-//mybatis.org//DTD Mapper 3.0//EN"
+        "http://mybatis.org/dtd/mybatis-3-mapper.dtd">
+<mapper namespace="com.vectorsearch.mapper.MaterialImageMapper">
+
+    <!--
+      批量插入图片记录。
+      每行 17 个参数，SQL Server 单语句上限 2100，按 80 行一批传，留足余量。
+    -->
+    <insert id="batchInsert">
+        INSERT INTO material_image
+        (
+            chunk_id, file_id, version, chunk_no, seq, body_index, media_name,
+            image_path, content_type, bytes, width, height,
+            paragraph_text, nearby_text, caption, image_kind, ocr_text, deleted
+        )
+        VALUES
+        <foreach collection="list" item="it" separator=",">
+            (
+                #{it.chunkId,jdbcType=BIGINT}, #{it.fileId}, #{it.version}, #{it.chunkNo}, #{it.seq},
+                #{it.bodyIndex,jdbcType=INTEGER}, #{it.mediaName,jdbcType=NVARCHAR},
+                #{it.imagePath,jdbcType=NVARCHAR}, #{it.contentType,jdbcType=NVARCHAR},
+                #{it.bytes,jdbcType=BIGINT}, #{it.width,jdbcType=INTEGER}, #{it.height,jdbcType=INTEGER},
+                #{it.paragraphText,jdbcType=NVARCHAR}, #{it.nearbyText,jdbcType=NVARCHAR},
+                #{it.caption,jdbcType=NVARCHAR}, #{it.imageKind,jdbcType=NVARCHAR},
+                #{it.ocrText,jdbcType=NVARCHAR}, #{it.deleted}
+            )
+        </foreach>
+    </insert>
+
+    <!--
+      入库后回填片段主键。
+      片段表是批量插入的，拿不到逐行主键，只能按 (file_id, version, chunk_no) 回查一次，
+      再把主键写回图片表。一个片段有多张图时只发一条 UPDATE，一次改完。
+    -->
+    <update id="bindChunkIds">
+        <foreach collection="list" item="it" separator=";">
+            UPDATE material_image
+               SET chunk_id = #{it.chunkId,jdbcType=BIGINT}
+             WHERE deleted = 0
+               AND chunk_id IS NULL
+               AND file_id = #{it.fileId}
+               AND version = #{it.version}
+               AND chunk_no = #{it.chunkNo}
+        </foreach>
+    </update>
+</mapper>

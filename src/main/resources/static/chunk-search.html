@@ -1,0 +1,491 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>检索调试 · 向量检索调试台</title>
+<link rel="stylesheet" href="/app.css">
+<style>
+  /* 结果卡片上的下载按钮：小一号、贴在标题行，不抢正文的视觉 */
+  .dlbtn {
+    border: 1px solid #d7dbef; background: #fff; color: #475569;
+    font-size: 11px; line-height: 1; padding: 5px 8px; border-radius: 6px;
+    cursor: pointer; white-space: nowrap; margin-left: 6px;
+  }
+  .dlbtn:hover { border-color: #4f46e5; color: #4f46e5; background: #f6f5ff; }
+  .dlbtn:disabled { opacity: .55; cursor: progress; }
+</style>
+</head>
+<body>
+<nav class="topbar">
+  <div class="topbar-in">
+    <div class="brand">向量检索 <span>· 调试台</span></div>
+    <div class="tabs">
+      <a class="tab" href="/chunk-debug.html">1 · 切分调试</a>
+      <a class="tab" href="/chunk-store.html">2 · 落库存储</a>
+      <a class="tab" href="/chunk-browse.html">3 · 内容浏览</a>
+      <a class="tab on" href="/chunk-search.html">4 · 检索调试</a>
+      <a class="tab" href="/chunk-dashboard.html">5 · 数据大板</a>
+      <a class="tab" href="/chunk-eval.html">6 · 评估对比</a>
+    </div>
+  </div>
+</nav>
+
+<div class="wrap">
+  <div class="head">
+    <div>
+      <h1 class="page-title">检索调试</h1>
+      <div class="page-sub">标题 / 全文 / 向量三路召回，RRF 融合，每条结果都带命中证据</div>
+    </div>
+    <div class="ghost" style="cursor:default">接口 POST /api/chunk/search</div>
+  </div>
+
+  <div class="card" style="margin-bottom:18px">
+    <div class="card-body">
+      <div class="params" style="padding:0; border:none">
+        <div class="row">
+          <div class="field">
+            <label>检索模式</label>
+            <select id="modeSel" class="qselect">
+              <option value="single">单句查询</option>
+              <option value="outline">大纲检索</option>
+            </select>
+          </div>
+          <div class="field" style="flex:1">
+            <label id="queryLabel">查询语句</label>
+            <input id="query" type="text" class="qinput" placeholder="例如：水平方向施工安装工艺 / 质保期 / 报价构成分析" style="width:100%">
+          </div>
+          <div class="field">
+            <label>返回条数</label>
+            <input type="number" id="topK" value="5" min="1" max="50">
+          </div>
+          <div class="field">
+            <label>限定文件</label>
+            <select id="fileSel" class="qselect">
+              <option value="">全库</option>
+            </select>
+          </div>
+          <button class="btn" id="searchBtn">检索</button>
+        </div>
+        <div class="row" id="outlineRow" style="margin-top:12px; display:none">
+          <div class="field" style="flex:1">
+            <label>大纲路径（可选，做层级加权）</label>
+            <input id="outlinePath" type="text" class="qinput" placeholder="例如：第五章 服务方案 > 供货方案 > 进度计划" style="width:100%">
+          </div>
+          <div class="field" style="flex:1">
+            <label>关键词（空格 / 顿号分隔，每个独立召回）</label>
+            <input id="keywords" type="text" class="qinput" placeholder="例如：供货方案 进度计划保证措施 项目进度计划" style="width:100%">
+          </div>
+        </div>
+        <div class="row" style="margin-top:12px; flex-wrap:wrap">
+          <div class="field" style="padding-bottom:8px">
+            <label style="color:var(--ink); font-weight:600">召回通道</label>
+            <div style="display:flex; gap:14px; align-items:center; height:34px">
+              <label class="chk"><input type="checkbox" id="enableHeading" checked> 标题路</label>
+              <label class="chk"><input type="checkbox" id="enableFulltext" checked> 全文路</label>
+              <label class="chk"><input type="checkbox" id="enableVector" checked> 向量路</label>
+            </div>
+          </div>
+          <div class="field">
+            <label>W 标题</label>
+            <input type="number" id="wHeading" step="0.1" placeholder="1.2">
+          </div>
+          <div class="field">
+            <label>W 全文</label>
+            <input type="number" id="wFulltext" step="0.1" placeholder="1.0">
+          </div>
+          <div class="field">
+            <label>W 向量</label>
+            <input type="number" id="wVector" step="0.1" placeholder="1.0">
+          </div>
+          <div class="field">
+            <label>RRF_K</label>
+            <input type="number" id="rrfK" placeholder="60">
+          </div>
+          <div class="field">
+            <label>每路候选</label>
+            <input type="number" id="candidateLimit" placeholder="200">
+          </div>
+        </div>
+        <div class="hint" id="examples">
+          试试：
+          <a href="javascript:void(0)" class="exq">水平方向施工安装工艺</a> ·
+          <a href="javascript:void(0)" class="exq">质保期</a> ·
+          <a href="javascript:void(0)" class="exq">夜间施工安全措施</a> ·
+          <a href="javascript:void(0)" class="exq">报价构成分析</a>
+          <span style="color:var(--faint)">　｜　权重留空走默认；关掉某一路就能单独看它贡献了多少</span>
+        </div>      </div>
+    </div>
+  </div>
+
+  <div class="stats" style="grid-template-columns:repeat(3,minmax(0,1fr)); margin-bottom:18px" id="channelBar">
+    <div class="stat"><div class="k">标题路</div><div class="v" id="chHeading">—</div><div class="hint" id="chHeadingD" style="margin:0">未执行</div></div>
+    <div class="stat"><div class="k">全文路</div><div class="v" id="chFulltext">—</div><div class="hint" id="chFulltextD" style="margin:0">未执行</div></div>
+    <div class="stat"><div class="k">向量路</div><div class="v" id="chVector">—</div><div class="hint" id="chVectorD" style="margin:0">未执行</div></div>
+  </div>
+
+  <div id="sectionBox"></div>
+
+  <div class="card">
+    <div class="card-head">
+      <h2>命中结果</h2>
+      <span class="count" id="resultCount">未检索</span>
+      <div class="right"><span class="count" id="costMs"></span></div>
+    </div>
+    <div class="chunks" id="results" style="max-height:none">
+      <div class="empty">输入查询语句后点检索</div>
+    </div>
+  </div>
+</div>
+
+<div class="toast" id="toast"></div>
+
+<script>
+const $ = (id) => document.getElementById(id);
+const esc = (s) => (s == null ? '' : String(s).replace(/[&<>"]/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c])));
+const CH_LABEL = { heading: '标题', fulltext: '全文', vector: '向量' };
+let toastTimer;
+function toast(msg){
+  const t = $('toast'); t.textContent = msg; t.classList.add('on');
+  clearTimeout(toastTimer); toastTimer = setTimeout(() => t.classList.remove('on'), 2400);
+}
+
+/* 文件下拉 */
+async function loadFiles(){
+  try {
+    const res = await fetch('/api/chunk/files');
+    const list = (await res.json()).data || [];
+    const sel = $('fileSel');
+    list.forEach(f => {
+      const opt = document.createElement('option');
+      opt.value = f.fileId;
+      opt.textContent = f.fileName + '（' + f.chunkCount + ' 片）';
+      sel.appendChild(opt);
+    });
+  } catch (e) { /* 忽略 */ }
+}
+
+/* 检索 */
+async function doSearch(){
+  const mode = $('modeSel').value;
+  const query = $('query').value.trim();
+  const keywords = $('keywords').value.trim();
+  if (mode === 'outline') {
+    if (!keywords && !query) { toast('大纲检索需要填关键词'); return; }
+  } else if (!query) {
+    toast('请输入查询语句'); return;
+  }
+  $('results').innerHTML = '<div class="empty">检索中…</div>';
+  const body = { topK: Number($('topK').value) || 5 };
+  if (mode === 'outline') {
+    body.mode = 'outline';
+    body.keywords = keywords || query;
+    if ($('outlinePath').value.trim()) body.outlinePath = $('outlinePath').value.trim();
+  } else {
+    body.query = query;
+  }
+
+  // 三路开关：全关时后端没有可用通道，直接提示，别让它返回空结果误导人
+  const eh = $('enableHeading').checked, ef = $('enableFulltext').checked, ev = $('enableVector').checked;
+  if (!eh && !ef && !ev) { toast('至少要开一路召回'); $('results').innerHTML = '<div class="empty">至少要开一路召回</div>'; return; }
+  body.enableHeading = eh;
+  body.enableFulltext = ef;
+  body.enableVector = ev;
+
+  // 权重留空就不传，后端走默认值
+  const num = (id) => { const v = $(id).value.trim(); return v === '' ? null : Number(v); };
+  const wH = num('wHeading'), wF = num('wFulltext'), wV = num('wVector');
+  const rrfK = num('rrfK'), cand = num('candidateLimit');
+  if (wH !== null) body.headingWeight = wH;
+  if (wF !== null) body.fulltextWeight = wF;
+  if (wV !== null) body.vectorWeight = wV;
+  if (rrfK !== null) body.rrfK = rrfK;
+  if (cand !== null) body.candidateLimit = cand;
+
+  if ($('fileSel').value) body.fileId = Number($('fileSel').value);
+
+  try {
+    const res = await fetch('/api/chunk/search', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(body)
+    });
+    const json = await res.json();
+    if (json.code !== 0) { $('results').innerHTML = '<div class="empty">' + esc(json.msg) + '</div>'; return; }
+    render(json.data);
+  } catch (e) {
+    $('results').innerHTML = '<div class="empty">请求失败：' + esc(e.message) + '</div>';
+  }
+}
+
+function chStat(ch){
+  const label = CH_LABEL[ch.name] || ch.name;
+  const statusText = ch.status === 'ok' ? '命中 ' + ch.hitCount + ' 条 · ' + ch.costMs + 'ms'
+                    : ch.status === 'skipped' ? '跳过' : '异常';
+  return { label, statusText, detail: ch.detail || '' };
+}
+
+/* 整章候选：大纲写到章一级（"第五章"/"5"）时后端会给，单独一张卡片，不混进结果列表 */
+function renderWholeSection(ws){
+  const box = $('sectionBox');
+  if (!ws) { box.innerHTML = ''; return; }
+  box.innerHTML = '<div class="card" style="margin-bottom:16px">' +
+    '<div class="card-head"><h2>整章候选</h2>' +
+    '<span class="count">' + ws.chunkCount + ' 片 · ' + (ws.totalChars || 0).toLocaleString('zh-CN') + ' 字</span></div>' +
+    '<div class="card-body">' +
+      '<div style="display:flex; gap:10px; align-items:center; flex-wrap:wrap">' +
+        '<span style="font-size:13px; color:#334155">' + esc(ws.headingPath) + '</span>' +
+        '<button class="btn soft wsview" data-cid="' + ws.firstChunkId + '" data-fid="' + ws.fileId
+          + '" data-path="' + esc(ws.headingPath) + '">查看整章</button>' +
+        '<button class="dlbtn" data-cid="' + ws.firstChunkId + '" data-scope="chapter">⤓ 整章 docx</button>' +
+        '<span class="hint" style="margin:0">' + esc(ws.fileName || '') + ' · 定位依据「' + esc(ws.pattern) + '」</span>' +
+      '</div>' +
+      '<pre id="wsPre" style="display:none; margin-top:12px; max-height:420px; overflow:auto; white-space:pre-wrap; font-size:12.5px; line-height:1.7; background:#fafbff; border:1px solid #e3e6f3; border-radius:8px; padding:12px"></pre>' +
+    '</div></div>';
+}
+
+/**
+ * 下载 docx：走 /api/chunk/slice，失败原因后端放在 X-Error-Message 头里。
+ * 用事件委托，结果卡片和整章卡片共用一套逻辑。
+ */
+async function downloadSlice(btn){
+  const cid = btn.dataset.cid, scope = btn.dataset.scope || 'chunk', old = btn.textContent;
+  btn.disabled = true;
+  btn.textContent = scope === 'chapter' ? '裁剪中…' : '准备中…';
+  try {
+    const res = await fetch('/api/chunk/slice/' + cid + '?scope=' + scope);
+    if (!res.ok) {
+      let msg = res.status === 404 ? '没有可下载的原文' : '下载失败（' + res.status + '）';
+      const err = res.headers.get('X-Error-Message');
+      if (err) { try { msg = decodeURIComponent(err); } catch (_) { /* 保持默认 */ } }
+      toast(msg);
+      return;
+    }
+    const blob = await res.blob();
+    let name = '片段-' + cid + '.docx';
+    const cd = res.headers.get('Content-Disposition') || '';
+    const m = cd.match(/filename*=UTF-8''([^;]+)/i) || cd.match(/filename="?([^";]+)"?/i);
+    if (m) { try { name = decodeURIComponent(m[1]); } catch (_) { /* 保持默认 */ } }
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement('a');
+    a.href = url; a.download = name;
+    document.body.appendChild(a); a.click(); a.remove();
+    setTimeout(() => URL.revokeObjectURL(url), 3000);
+    toast('已开始下载：' + name);
+  } catch (err) {
+    toast('下载失败：' + err.message);
+  } finally {
+    btn.disabled = false;
+    btn.textContent = old;
+  }
+}
+
+function render(d){
+  const chs = d.channels || [];
+  const isOutline = chs.some(c => (c.name || '').indexOf('kw:') === 0);
+
+  renderWholeSection(d.wholeSection);
+
+  // 大纲模式的通道统计是按关键词分的，单句模式是固定三路，两种都就地重绘
+  if (isOutline) {
+    $('channelBar').style.gridTemplateColumns = 'repeat(' + Math.max(1, chs.length) + ',minmax(0,1fr))';
+    $('channelBar').innerHTML = chs.map(c => {
+      const k = String(c.name || '').replace(/^kw:/, '');
+      const v = c.status === 'ok' ? c.hitCount : (c.status === 'skipped' ? '跳过' : '异常');
+      return '<div class="stat"><div class="k">' + esc(k) + '</div>' +
+             '<div class="v">' + v + '</div>' +
+             '<div class="hint" style="margin:0">' + esc(c.detail || '') + '</div></div>';
+    }).join('');
+  } else {
+    const TITLES = { Heading: '标题路', Fulltext: '全文路', Vector: '向量路' };
+    $('channelBar').style.gridTemplateColumns = 'repeat(3,minmax(0,1fr))';
+    $('channelBar').innerHTML = ['Heading', 'Fulltext', 'Vector'].map(key => {
+      const c = chs.find(x => x.name === key.toLowerCase());
+      let v = '—', h = '未执行';
+      if (c) {
+        v = c.status === 'ok' ? c.hitCount : (c.status === 'skipped' ? '跳过' : '异常');
+        h = (c.status === 'ok' ? '命中 ' + c.hitCount + ' 条 · ' + c.costMs + 'ms'
+             : c.status === 'skipped' ? '跳过' : '异常') + (c.detail ? ' · ' + c.detail : '');
+      }
+      return '<div class="stat"><div class="k">' + TITLES[key] + '</div>' +
+             '<div class="v">' + v + '</div>' +
+             '<div class="hint" style="margin:0">' + esc(h) + '</div></div>';
+    }).join('');
+  }
+
+  $('resultCount').textContent = '共 ' + d.results.length + ' 条结果';
+  $('costMs').textContent = '总耗时 ' + d.costMs + ' ms';
+
+  if (!d.results.length) {
+    $('results').innerHTML = '<div class="empty">没有命中，可换个说法或检查全文索引是否已填充</div>';
+    return;
+  }
+
+  $('results').innerHTML = d.results.map((r, idx) => {
+    const crumbs = (r.headingPath || '').split(' > ').filter(Boolean)
+      .map((p, i, arr) => i === arr.length - 1 ? `<b>${esc(p)}</b>` : esc(p)).join(' › ');
+    // matchedBy 在大纲模式下是 "通道@关键词"，拆开显示，否则标签会显示成一长串
+    const matched = (r.matchedBy || []).map(m => {
+      const parts = String(m).split('@');
+      const ch = parts[0], kw = parts[1];
+      const rank = r.ranks && r.ranks[m] ? '#' + r.ranks[m] : '';
+      const cls = ch === 'heading' ? 'text' : ch === 'fulltext' ? 'ok' : 'table';
+      return `<span class="tag ${cls}">${CH_LABEL[ch] || ch}${kw ? '·' + esc(kw) : ''}${rank}</span>`;
+    }).join(' ');
+    const rel = r.relevance || 0;
+    // 相关度分档配色：85 以上绿、70 以上蓝、55 以上琥珀、其余灰（低于 30 基本是噪音）
+    const relCls = rel >= 85 ? 'rel-hi' : rel >= 70 ? 'rel-md' : rel >= 55 ? 'rel-lo' : 'rel-bad';
+    // 大纲模式的证据：命中几个关键词、路径对齐多少，生成侧靠这个判断"位置对不对"
+    const kwTag = (r.keywordTotal > 0)
+      ? `<span class="tag ok" title="命中了 ${r.keywordHitCount} 个关键词（有效关键词共 ${r.keywordTotal} 个）">关键词 ${r.keywordHitCount}/${r.keywordTotal}</span>`
+        + `<span class="tag text" title="heading_path 与大纲节点的顺序覆盖率 ${(r.pathOverlap * 100).toFixed(0)}%">路径 ${(r.pathOverlap * 100).toFixed(0)}%</span>`
+      : '';
+    // 节信息：这一节共几片、总字数、被合并掉几条同一节的重复候选。
+    // 用户靠这几个数字判断"这条是不是完整的一节、值不值得展开"
+    const secCount = r.sectionChunkCount || 1;
+    const secChars = r.sectionChars || (r.charCount || 0);
+    const merged = r.mergedCount || 0;
+    const secTag = secCount > 1
+      ? `<span class="tag sectag" data-cid="${r.chunkId}" data-label="节 ${secCount} 片 · ${secChars} 字" title="点击把这一节的 ${secCount} 片合并成完整正文（自动去除切分重叠）">节 ${secCount} 片 · ${secChars} 字 ▸</span>`
+      : `<span class="tag sectag" data-cid="${r.chunkId}" data-label="单节 ${secChars} 字" title="点击查看完整正文（同时检查篇幅是否偏薄）" style="background:#f4f6fb;color:#64748b">单节 ${secChars} 字 ▸</span>`;
+    const mergedTag = merged > 0
+      ? `<span class="tag" style="background:#fff4e5;color:#b45309" title="同节另有 ${merged} 条更靠后的片段已合并到这一条">已并 ${merged} 条</span>`
+      : '';
+    return `<div class="chunk">
+      <div class="chead">
+        <div class="no">${idx + 1}</div>
+        <span class="rel ${relCls}" title="${esc(r.relevanceReason || '')}">相关度 ${rel}</span>
+        ${kwTag}${secTag}${mergedTag}
+        <span class="tag warn" style="background:#f1f5fb;color:#334155">${r.score.toFixed(4)}</span>
+        ${matched}
+        <div class="path" title="${esc(r.headingPath)}">${crumbs || '<i>无标题</i>'}</div>
+        <button class="dlbtn" data-cid="${r.chunkId}" data-scope="chunk"
+                title="下载这一片原文（入库时已裁好的 docx，最快）">⤓ 本片</button>
+        <button class="dlbtn" data-cid="${r.chunkId}" data-scope="chapter"
+                title="从原文档现裁这一章（含所有子节，适合直接贴进标书）">⤓ 整章</button>
+        <div class="len">${r.charCount} 字</div>
+        <div class="caret">▶</div>
+      </div>
+      <div class="cbody">
+        <pre>${esc(r.content)}</pre>
+        <div class="meta"><span>chunkId ${r.chunkId}</span><span>fileId ${r.fileId}</span><span>${esc(r.fileName)}</span><span>第 ${r.chunkNo} 片</span><span>${esc(r.relevanceReason || '')}</span>${secCount > 1 ? `<span>本节共 ${secCount} 片，点开可看完整 ${secChars} 字</span>` : ''}</div>
+      </div>
+    </div>`;
+  }).join('');
+
+  $('results').querySelectorAll('.chead').forEach(h => {
+    h.addEventListener('click', () => h.parentElement.classList.toggle('open'));
+  });
+  // 「节 N 片」标签：点一下把整节拼回来（后端合并 + 去重叠）
+  $('results').querySelectorAll('.sectag').forEach(t => {
+    t.addEventListener('click', async (e) => {
+      e.stopPropagation();
+      const card = t.closest('.chunk');
+      const pre = card.querySelector('.cbody pre');
+      card.classList.add('open');
+      if (card.dataset.sectionHtml) {
+        const showingFull = card.classList.toggle('fullsection');
+        pre.innerHTML = showingFull ? card.dataset.sectionHtml : card.dataset.origHtml;
+        t.textContent = showingFull ? (card.dataset.fullLabel + ' · 收起') : (t.dataset.label + ' ▸');
+        t.classList.toggle('active', showingFull);
+        return;
+      }
+      t.textContent = '合并中…';
+      try {
+        const res = await fetch(`/api/chunk/section?chunkId=${t.dataset.cid}`).then(r => r.json());
+        if (res.code !== 0) throw new Error(res.msg || '请求失败');
+        const d = res.data;
+        const thinNote = d.thinSection
+          ? `\n⚠ 本节仅 ${d.totalChars} 字，篇幅明显偏薄：这类节常常只是一句过渡说明，真正的内容可能写在相邻章节里，复制前建议核对上下文。`
+          : '';
+        const head = `【整节全文 · ${d.chunkCount} 片合并 · 已去除重叠 ${d.trimmedChars} 字 · 共 ${d.totalChars} 字】${thinNote}\n${'─'.repeat(30)}\n`;
+        card.dataset.origHtml = pre.innerHTML;
+        card.dataset.sectionHtml = esc(head + d.content);
+        card.dataset.fullLabel = `整节 ${d.totalChars} 字`;
+        pre.innerHTML = card.dataset.sectionHtml;
+        card.classList.add('fullsection');
+        t.textContent = card.dataset.fullLabel + ' · 收起';
+        t.classList.add('active');
+      } catch (err) {
+        t.textContent = '合并失败，点重试';
+        console.error('整节展开失败', err);
+      }
+    });
+  });
+  // 默认展开第一条，方便直接看内容
+  const first = $('results').querySelector('.chunk');
+  if (first) first.classList.add('open');
+}
+
+$('searchBtn').addEventListener('click', doSearch);
+$('query').addEventListener('keydown', e => { if (e.key === 'Enter') doSearch(); });
+$('keywords').addEventListener('keydown', e => { if (e.key === 'Enter') doSearch(); });
+document.querySelectorAll('.exq').forEach(a => {
+  a.addEventListener('click', () => { $('query').value = a.textContent.trim(); doSearch(); });
+});
+
+/* 模式切换：大纲模式下显示关键词/大纲路径，查询语句变可选 */
+const EX_SINGLE = $('examples').innerHTML;
+const EX_OUTLINE = '试试：' +
+  '<a href="javascript:void(0)" class="exkw">培训方案 项目团队 培训内容</a> · ' +
+  '<a href="javascript:void(0)" class="exkw">服务方案 质量保证措施 进度计划</a> · ' +
+  '<a href="javascript:void(0)" class="exkw">报价构成分析 分项报价 费用明细</a>' +
+  '<span style="color:var(--faint)">　｜　每个词单独召回，排序再按「跨词命中数 + 大纲路径覆盖率」加权</span>';
+
+function syncMode(){
+  const outline = $('modeSel').value === 'outline';
+  $('outlineRow').style.display = outline ? 'flex' : 'none';
+  $('queryLabel').textContent = outline ? '查询语句（可空，填了当关键词兜底）' : '查询语句';
+  $('examples').innerHTML = outline ? EX_OUTLINE : EX_SINGLE;
+  if (outline) {
+    document.querySelectorAll('.exkw').forEach(a => {
+      a.addEventListener('click', () => {
+        $('keywords').value = a.textContent.trim();
+        if (a.textContent.indexOf('培训') === 0) $('outlinePath').value = '第四节 培训方案';
+        doSearch();
+      });
+    });
+  }
+}
+$('modeSel').addEventListener('change', syncMode);
+
+/* 下载按钮与「查看整章」统一走事件委托：结果卡片和整章卡片共用 */
+document.addEventListener('click', async (e) => {
+  const dl = e.target.closest('.dlbtn');
+  if (dl) {
+    e.stopPropagation();
+    downloadSlice(dl);
+    return;
+  }
+  const view = e.target.closest('.wsview');
+  if (view) {
+    e.stopPropagation();
+    const pre = $('wsPre');
+    pre.style.display = 'block';
+    view.disabled = true;
+    view.textContent = '合并中…';
+    try {
+      // 整章要连同子节一起拼，走 section-by-path；拿不到路径才退回按片段的整节接口
+      const url = view.dataset.fid
+        ? '/api/chunk/section-by-path?fileId=' + view.dataset.fid + '&path=' + encodeURIComponent(view.dataset.path || '')
+        : '/api/chunk/section?chunkId=' + view.dataset.cid;
+      const res = await fetch(url).then(r => r.json());
+      if (res.code !== 0) throw new Error(res.msg || '请求失败');
+      const s = res.data;
+      const head = '【整章全文 · ' + s.chunkCount + ' 片合并 · 去重叠 ' + s.trimmedChars
+        + ' 字 · 共 ' + s.totalChars + ' 字】\n' + '─'.repeat(30) + '\n';
+      pre.textContent = head + s.content;
+      view.textContent = '已展开';
+    } catch (err) {
+      toast('整章展开失败：' + err.message);
+      view.textContent = '查看整章';
+    } finally {
+      view.disabled = false;
+    }
+  }
+});
+
+loadFiles();
+</script>
+</body>
+</html>

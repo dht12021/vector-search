@@ -1,0 +1,312 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>内容浏览 · 向量检索调试台</title>
+<link rel="stylesheet" href="/app.css">
+</head>
+<body>
+<nav class="topbar">
+  <div class="topbar-in">
+    <div class="brand">向量检索 <span>· 调试台</span></div>
+    <div class="tabs">
+      <a class="tab" href="/chunk-debug.html">1 · 切分调试</a>
+      <a class="tab" href="/chunk-store.html">2 · 落库存储</a>
+      <a class="tab on" href="/chunk-browse.html">3 · 内容浏览</a>
+      <a class="tab" href="/chunk-search.html">4 · 检索调试</a>
+      <a class="tab" href="/chunk-dashboard.html">5 · 数据大板</a>
+      <a class="tab" href="/chunk-eval.html">6 · 评估对比</a>
+    </div>
+  </div>
+</nav>
+
+<div class="wrap">
+  <div class="head">
+    <div>
+      <h1 class="page-title">内容浏览</h1>
+      <div class="page-sub">库里现在到底存了什么：按文件筛、按关键词搜、点开看完整正文</div>
+    </div>
+    <div class="ghost" style="cursor:default">接口 GET /api/chunk/page</div>
+  </div>
+
+  <div class="card" style="margin-bottom:18px">
+    <div class="card-body">
+      <div class="stats four">
+        <div class="stat"><div class="k">片段总数</div><div class="v" id="kChunks">—</div></div>
+        <div class="stat"><div class="k">文件数</div><div class="v" id="kFiles">—</div></div>
+        <div class="stat"><div class="k">正文字数合计</div><div class="v" id="kChars">—</div></div>
+        <div class="stat"><div class="k">已向量化</div><div class="v" id="kVec">—</div></div>
+      </div>
+    </div>
+  </div>
+
+  <div class="split" id="split">
+    <!-- 左：文件 -->
+    <div class="card side" id="sideCard">
+      <div class="card-head"><h2>文件</h2><span class="count" id="fileCount"></span></div>
+      <div class="filelist" id="fileList"><div class="empty">加载中…</div></div>
+    </div>
+
+    <!-- 拖拽手柄 -->
+    <div class="resizer" id="resizer" title="拖动调整左右宽度"><div class="dot"></div></div>
+
+    <!-- 右：片段 -->
+    <div class="card main">
+      <div class="card-head">
+        <h2>片段</h2>
+        <span class="count" id="listCount"></span>
+        <div class="right">
+          <div class="search">
+            <span class="i">🔍</span>
+            <input id="kw" type="text" placeholder="标题路径或正文，回车搜索">
+          </div>
+          <button class="ghost" id="refresh">刷新</button>
+        </div>
+      </div>
+      <div class="toolbar">
+        <div class="chips" id="statusChips">
+          <div class="chip on" data-s="">全部</div>
+          <div class="chip" data-s="1">已向量化</div>
+          <div class="chip" data-s="0">待处理</div>
+          <div class="chip" data-s="2">向量化失败</div>
+        </div>
+        <div style="margin-left:auto; display:flex; gap:8px; align-items:center">
+          <span class="hint" id="vecHintBar" style="margin:0"></span>
+          <button class="btn soft" id="backfillBtn">补偿向量化</button>
+        </div>
+      </div>
+      <div class="chunks" id="chunks"><div class="empty">加载中…</div></div>
+      <div class="pager">
+        <div class="info" id="pageInfo">—</div>
+        <div style="margin-left:auto; display:flex; gap:8px">
+          <button class="btn soft" id="prev">上一页</button>
+          <button class="btn soft" id="next">下一页</button>
+        </div>
+      </div>
+    </div>
+  </div>
+</div>
+
+<div class="toast" id="toast"></div>
+
+<script>
+const $ = (id) => document.getElementById(id);
+const esc = (s) => (s == null ? '' : String(s).replace(/[&<>"]/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c])));
+const params = new URLSearchParams(location.search);
+const state = {
+  fileId: params.get('fileId') || '',
+  keyword: params.get('keyword') || '',
+  status: '',
+  page: 1,
+  size: 20,
+  pages: 1,
+  total: 0
+};
+let toastTimer;
+function toast(msg){
+  const t = $('toast'); t.textContent = msg; t.classList.add('on');
+  clearTimeout(toastTimer); toastTimer = setTimeout(() => t.classList.remove('on'), 2400);
+}
+
+/* 统计 */
+async function loadStats(){
+  try {
+    const res = await fetch('/api/chunk/stats');
+    const s = (await res.json()).data || {};
+    $('kChunks').textContent = s.chunkCount || 0;
+    $('kFiles').textContent = s.fileCount || 0;
+    $('kChars').textContent = s.totalChars || 0;
+    $('kVec').textContent = s.vectorCount || 0;
+  } catch (e) { /* 静默 */ }
+}
+
+/* 文件列表 */
+async function loadFiles(){
+  try {
+    const res = await fetch('/api/chunk/files');
+    const list = (await res.json()).data || [];
+    $('fileCount').textContent = list.length ? list.length + ' 个' : '';
+    const allItem = `<div class="fileitem ${state.fileId ? '' : 'on'}" data-id="">
+        <div class="nm">全部文件</div><div class="cnt">${list.length} 个</div></div>`;
+    $('fileList').innerHTML = allItem + list.map(f => `
+      <div class="fileitem ${String(f.fileId) === String(state.fileId) ? 'on' : ''}" data-id="${f.fileId}">
+        <div style="min-width:0">
+          <div class="nm">${esc(f.fileName)}</div>
+          <div class="sm">v${f.version} · ${f.totalChars} 字</div>
+        </div>
+        <div class="cnt">${f.chunkCount} 片</div>
+      </div>`).join('');
+    document.querySelectorAll('.fileitem').forEach(el => {
+      el.addEventListener('click', () => {
+        state.fileId = el.dataset.id || '';
+        state.page = 1;
+        document.querySelectorAll('.fileitem').forEach(x => x.classList.remove('on'));
+        el.classList.add('on');
+        loadPage();
+      });
+    });
+  } catch (e) {
+    $('fileList').innerHTML = '<div class="empty">加载失败：' + esc(e.message) + '</div>';
+  }
+}
+
+/* 片段分页 */
+async function loadPage(){
+  const q = new URLSearchParams({ page: state.page, size: state.size });
+  if (state.fileId) q.set('fileId', state.fileId);
+  if (state.keyword) q.set('keyword', state.keyword);
+  if (state.status !== '') q.set('status', state.status);
+
+  $('chunks').innerHTML = '<div class="empty">加载中…</div>';
+  try {
+    const res = await fetch('/api/chunk/page?' + q.toString());
+    const json = await res.json();
+    if (json.code !== 0) { $('chunks').innerHTML = '<div class="empty">' + esc(json.msg) + '</div>'; return; }
+    const d = json.data;
+    state.total = d.total; state.pages = Math.max(1, d.pages); state.page = d.page;
+    $('listCount').textContent = '共 ' + d.total + ' 条';
+    $('pageInfo').textContent = '第 ' + d.page + ' / ' + Math.max(1, d.pages) + ' 页 · 每页 ' + d.size + ' 条';
+    $('prev').disabled = d.page <= 1;
+    $('next').disabled = d.page >= Math.max(1, d.pages);
+
+    if (!d.records.length) { $('chunks').innerHTML = '<div class="empty">没有符合条件的片段</div>'; return; }
+
+    $('chunks').innerHTML = d.records.map(r => {
+      const crumbs = (r.headingPath || '').split(' > ').filter(Boolean)
+        .map((p, i, arr) => i === arr.length - 1 ? `<b>${esc(p)}</b>` : esc(p)).join(' › ');
+      const statusTag = r.indexStatus === 1 ? '<span class="tag ok">已向量化</span>'
+                     : r.indexStatus === 2 ? '<span class="tag err">向量化失败</span>'
+                     : '<span class="tag warn">待处理</span>';
+      return `<div class="chunk">
+        <div class="chead">
+          <div class="no">${r.chunkNo}</div>
+          ${statusTag}
+          <div class="path" title="${esc(r.headingPath)}">${crumbs || '<i>无标题</i>'}</div>
+          <div class="len">${r.charCount} 字</div>
+          <div class="caret">▶</div>
+        </div>
+        <div class="cbody">
+          <pre>${esc(r.content)}</pre>
+          <div class="meta">
+            <span>id ${r.id}</span><span>fileId ${r.fileId}</span><span>${esc(r.fileName)}</span>
+            <span>v${r.version}</span><span>层级 ${r.headingLevel}</span>
+            <span>${r.createTime ? esc(String(r.createTime).replace('T', ' ')) : ''}</span>
+          </div>
+        </div>
+      </div>`;
+    }).join('');
+
+    $('chunks').querySelectorAll('.chead').forEach(h => {
+      h.addEventListener('click', () => h.parentElement.classList.toggle('open'));
+    });
+  } catch (e) {
+    $('chunks').innerHTML = '<div class="empty">请求失败：' + esc(e.message) + '</div>';
+  }
+}
+
+/* 交互 */
+$('kw').value = state.keyword;
+$('kw').addEventListener('keydown', e => {
+  if (e.key === 'Enter') { state.keyword = e.target.value.trim(); state.page = 1; loadPage(); }
+});
+$('refresh').addEventListener('click', () => { loadStats(); loadFiles(); loadPage(); });
+$('prev').addEventListener('click', () => { if (state.page > 1) { state.page--; loadPage(); } });
+$('next').addEventListener('click', () => { if (state.page < state.pages) { state.page++; loadPage(); } });
+document.querySelectorAll('#statusChips .chip').forEach(chip => {
+  chip.addEventListener('click', () => {
+    document.querySelectorAll('#statusChips .chip').forEach(c => c.classList.remove('on'));
+    chip.classList.add('on');
+    state.status = chip.dataset.s;
+    state.page = 1;
+    loadPage();
+  });
+});
+
+/* 补偿向量化：启动后台任务后轮询进度，完成后刷新列表 */
+let backfillTimer = null;
+async function startBackfill(){
+  $('backfillBtn').disabled = true;
+  $('vecHintBar').textContent = '启动中…';
+  try {
+    const res = await fetch('/api/chunk/revectorize/async?limit=2000', { method: 'POST' });
+    const json = await res.json();
+    if (json.code !== 0) { toast(json.msg || '启动失败'); $('backfillBtn').disabled = false; return; }
+    if (!json.data) toast('已有补偿任务在跑');
+    $('vecHintBar').textContent = '补偿进行中…';
+    if (backfillTimer) clearInterval(backfillTimer);
+    backfillTimer = setInterval(async () => {
+      try {
+        const r = await (await fetch('/api/chunk/revectorize/status')).json();
+        const p = r.data || {};
+        if (p.running) {
+          $('vecHintBar').textContent = '补偿中 ' + p.percent + '%（成功 ' + p.updated + '）';
+        } else {
+          clearInterval(backfillTimer); backfillTimer = null;
+          $('backfillBtn').disabled = false;
+          if (p.updated > 0) {
+            $('vecHintBar').textContent = '上次成功 ' + p.updated + ' 条';
+            toast('补偿完成：成功 ' + p.updated + ' 条' + (p.failed ? '，失败 ' + p.failed : ''));
+            loadStats(); loadPage();
+          } else {
+            $('vecHintBar').textContent = '没有待补偿片段';
+            toast('库里片段已全部带向量，无需补偿');
+          }
+        }
+      } catch (e) { /* 静默 */ }
+    }, 2000);
+  } catch (e) {
+    toast('请求失败：' + e.message);
+    $('backfillBtn').disabled = false;
+  }
+}
+$('backfillBtn').addEventListener('click', startBackfill);
+
+/* 左右分栏拖拽：拖动手柄调整文件栏宽度，宽度记在 localStorage 里 */
+(function initResizer(){
+  const split = $('split'), resizer = $('resizer'), side = $('sideCard');
+  if (!split || !resizer || !side) return;
+  const MIN = 200, MAX = 700;
+  const saved = localStorage.getItem('browseSideW');
+  if (saved) document.documentElement.style.setProperty('--side-w', saved + 'px');
+
+  let dragging = false, startX = 0, startW = 0;
+
+  resizer.addEventListener('mousedown', (e) => {
+    e.preventDefault();
+    dragging = true;
+    startX = e.clientX;
+    startW = side.getBoundingClientRect().width;
+    resizer.classList.add('dragging');
+    document.body.style.cursor = 'col-resize';
+    document.body.style.userSelect = 'none';
+  });
+
+  window.addEventListener('mousemove', (e) => {
+    if (!dragging) return;
+    let w = startW + (e.clientX - startX);
+    w = Math.max(MIN, Math.min(MAX, w));
+    document.documentElement.style.setProperty('--side-w', w + 'px');
+  });
+
+  window.addEventListener('mouseup', () => {
+    if (!dragging) return;
+    dragging = false;
+    resizer.classList.remove('dragging');
+    document.body.style.cursor = '';
+    document.body.style.userSelect = '';
+    const w = side.getBoundingClientRect().width;
+    localStorage.setItem('browseSideW', Math.round(w));
+  });
+
+  // 双击手柄恢复默认 300px
+  resizer.addEventListener('dblclick', () => {
+    document.documentElement.style.setProperty('--side-w', '300px');
+    localStorage.setItem('browseSideW', 300);
+  });
+})();
+
+loadStats(); loadFiles(); loadPage();
+</script>
+</body>
+</html>
